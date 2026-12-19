@@ -17,8 +17,9 @@
   let inFlight = false;
   let urgentBusy = false;
 
-  // ---- puerto directo al motor local (el content vive con la pestaña) ----
-  let localPort = null;
+  // ---- puerto al motor local: relé a través del SW. PUERTO FRESCO POR
+  // LLAMADA — cachearlo provocaba puertos muertos tras cada recreación
+  // del offscreen (los mensajes se tragaban sin error) ----
   let localSeq = 0;
   let gpuHangs = 0; // cuelgues consecutivos con NLLB-GPU → fusible
 
@@ -67,8 +68,8 @@
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
-        if (on && localPort) {
-          try { localPort.onMessage.removeListener(on); } catch (e) {}
+        if (on && port) {
+          try { port.onMessage.removeListener(on); port.disconnect(); } catch (e) {}
         }
         resolve(v);
       };
@@ -76,11 +77,6 @@
         // el documento se colgó (p. ej. compilación WebGPU eterna):
         // rompemos nuestro puerto y pedimos al SW que cure el zombi;
         // 2 cuelgues seguidos con GPU → fusible a WASM persistente
-        if (on && localPort) {
-          try { localPort.onMessage.removeListener(on); } catch (e) {}
-        }
-        try { localPort && localPort.disconnect(); } catch (e) {}
-        localPort = null;
         if (engine === "nllb-gpu") {
           gpuHangs++;
           if (gpuHangs >= 2) {
@@ -96,15 +92,13 @@
       }, timeoutMs);
       try {
         await ensureOffscreenViaSW();
-        if (!localPort) {
-          // relé a través del SW: los content scripts no alcanzan el
-          // offscreen directamente (causa raíz del fallo en vídeo)
-          localPort = chrome.runtime.connect({ name: "jpo-local-relay" });
-          localPort.onDisconnect.addListener(() => {
-            localPort = null;
-            done({ ok: false, error: "motor local desconectado" });
-          });
-        }
+        // relé a través del SW: los content scripts no alcanzan el
+        // offscreen directamente (causa raíz del fallo en vídeo).
+        // PUERTO FRESCO POR LLAMADA — sin caché de puertos muertos
+        const port = chrome.runtime.connect({ name: "jpo-local-relay" });
+        port.onDisconnect.addListener(() => {
+          done({ ok: false, error: "motor local desconectado" });
+        });
         const id = "c" + ++localSeq;
         on = (m) => {
           if (m && m.id === id) {
@@ -112,8 +106,8 @@
             done(m);
           }
         };
-        localPort.onMessage.addListener(on);
-        localPort.postMessage({
+        port.onMessage.addListener(on);
+        port.postMessage({
           id,
           texts,
           target,
@@ -296,8 +290,6 @@
       mem.clear();
       pending.clear();
       retries.clear();
-      try { localPort && localPort.disconnect(); } catch (e) {}
-      localPort = null;
     },
 
     warm(texts) {
