@@ -6,6 +6,7 @@ const DEFAULTS = {
   targetLang: "es",
   localModel: "opus",
   nllbGpu: true,
+  localFallback: true,
   deeplKey: "",
   libreUrl: "http://localhost:5000",
   libreKey: "",
@@ -35,6 +36,7 @@ async function load() {
   $("targetLang").value = settings.targetLang || "es";
   $("localModel").value = settings.localModel || "opus";
   $("nllbGpu").checked = settings.nllbGpu !== false;
+  $("localFallback").checked = settings.localFallback !== false;
   $("deeplKey").value = settings.deeplKey;
   $("libreUrl").value = settings.libreUrl;
   $("libreKey").value = settings.libreKey;
@@ -68,6 +70,7 @@ function updateProviderRows() {
   $("row-local-model").hidden = p !== "local";
   const isNllb = $("localModel").value === "nllb";
   $("row-nllb-gpu").hidden = p !== "local" || !isNllb;
+  $("row-local-fallback").hidden = p !== "local";
 }
 
 // estado del motor local (lo publica el offscreen document)
@@ -116,6 +119,7 @@ async function save() {
     targetLang: $("targetLang").value || "es",
     localModel: $("localModel").value || "opus",
     nllbGpu: $("nllbGpu").checked,
+    localFallback: $("localFallback").checked,
     deeplKey: $("deeplKey").value.trim(),
     libreUrl: $("libreUrl").value.trim(),
     libreKey: $("libreKey").value.trim(),
@@ -148,7 +152,7 @@ function debouncedSave() {
 }
 
 for (const id of [
-  "enabled", "provider", "targetLang", "localModel", "nllbGpu", "deeplKey", "libreUrl", "libreKey",
+  "enabled", "provider", "targetLang", "localModel", "nllbGpu", "localFallback", "deeplKey", "libreUrl", "libreKey",
   "fontSize", "bgOpacity", "youtubeBottom", "netflixBottom", "syncOffsetMs",
   "historyLines", "showNext",
   "colors", "furigana", "dictEs", "showEs", "hideNativeSubs",
