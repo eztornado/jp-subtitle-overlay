@@ -209,8 +209,9 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "jpo-local") return;
   port.onMessage.addListener((msg) => {
     // el modelo lo pide el SW en cada mensaje; arranque perezoso si
-    // aún no hay ninguno cargado
-    const wanted = msg.engine === "nllb" ? "nllb" : "opus";
+    // aún no hay ninguno cargado ('nllb-gpu' = NLLB intentando WebGPU)
+    const wanted =
+      msg.engine === "nllb" || msg.engine === "nllb-gpu" ? "nllb" : "opus";
     const switching = loadedKind !== null && wanted !== loadedKind;
     if (engineState === "idle" || switching) {
       requestEngine(wanted);
@@ -252,7 +253,6 @@ async function init() {
     const mod = await import("../../vendor/transformers/transformers.min.js");
     pipeline = mod.pipeline;
     env = mod.env;
-
     // modelos: primero los locales (vendor/hf, instalados por setup.sh);
     // si falta algo, descarga remota desde HuggingFace (y caché del
     // navegador para las siguientes veces)
