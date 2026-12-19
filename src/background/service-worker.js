@@ -314,20 +314,47 @@ chrome.webRequest.onHeadersReceived.addListener(
 let localPort = null;
 let localSeq = 0;
 
+function withTimeout(p, ms) {
+  return Promise.race([
+    p,
+    new Promise((_, rej) =>
+      setTimeout(() => rej(new Error("timeout (" + ms + " ms)")), ms)
+    ),
+  ]);
+}
+
 async function ensureOffscreen() {
   try {
-    const has = await chrome.offscreen.hasDocument();
+    const has = await withTimeout(chrome.offscreen.hasDocument(), 10000);
     if (has) return;
-  } catch (e) {}
-  try {
-    await chrome.offscreen.createDocument({
-      url: "src/offscreen/offscreen.html",
-      reasons: ["BLOBS"],
-      justification:
-        "Motor de traducción local (transformers.js + WebGPU) para JP Overlay",
-    });
   } catch (e) {
-    /* ya existe: */
+    JPOlog("offscreen.hasDocument: " + (e?.message || e));
+  }
+  try {
+    await withTimeout(
+      chrome.offscreen.createDocument({
+        url: "src/offscreen/offscreen.html",
+        reasons: ["BLOBS"],
+        justification:
+          "Motor de traducción local (transformers.js + WebGPU) para JP Overlay",
+      }),
+      15000
+    );
+  } catch (e) {
+    JPOlog("offscreen.createDocument: " + (e?.message || e));
+    // document zombi: cierra y reintenta una vez
+    try {
+      await withTimeout(chrome.offscreen.closeDocument(), 5000);
+    } catch (e2) {}
+    await withTimeout(
+      chrome.offscreen.createDocument({
+        url: "src/offscreen/offscreen.html",
+        reasons: ["BLOBS"],
+        justification:
+          "Motor de traducción local (transformers.js + WebGPU) para JP Overlay",
+      }),
+      15000
+    );
   }
 }
 
@@ -342,6 +369,8 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs) {
       if (timer) clearTimeout(timer);
       resolve(v);
     };
+    // el armado del offscreen también puede colgarse: margen total
+    // antes del timeout duro del job
     try {
       await ensureOffscreen();
       if (!localPort) {
