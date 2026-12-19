@@ -83,10 +83,12 @@ async function init() {
 }
 
 // ja→en→es (Argos/LibreTranslate también hace pivote: no existe
-// par directo pequeño ja→es)
-async function translateTexts(texts) {
+// par directo pequeño ja→es). Con destino inglés solo se ejecuta el
+// primer modelo: ja→en directo, más rápido.
+async function translateTexts(texts, target) {
   const mid = await ja2en(texts, { max_new_tokens: 96 });
-  const enTexts = mid.map(pick).filter((s) => s !== "" || true);
+  if ((target || "es") === "en") return mid.map(pick);
+  const enTexts = mid.map(pick);
   const out = await en2es(enTexts, { max_new_tokens: 128 });
   return out.map(pick);
 }
@@ -103,7 +105,7 @@ async function runJobs() {
       continue;
     }
     try {
-      const texts = await translateTexts(job.texts);
+      const texts = await translateTexts(job.texts, job.target);
       job.res({ ok: true, texts });
     } catch (e) {
       job.res({ ok: false, error: String(e?.message || e) });
@@ -117,6 +119,7 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener((msg) => {
     jobs.push({
       texts: msg.texts || [],
+      target: msg.target || "es",
       urgent: !!msg.urgent,
       res: (resp) => port.postMessage({ id: msg.id, ...resp }),
     });

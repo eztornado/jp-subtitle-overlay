@@ -47,6 +47,7 @@
     syncOffsetMs: 0, // ajuste manual de sincronía con el audio (±ms)
     historyLines: 1, // frases anteriores visibles (contexto estilo Migaku)
     showNext: true, // mostrar la frase siguiente (adelanto)
+    targetLang: "es", // idioma de traducción de las frases: 'es' | 'en'
     youtubeBottom: 60, // px sobre la barra de controles
     netflixBottom: 16, // % de altura del player
   };

@@ -19,6 +19,7 @@
     const s = JPO.settings || {};
     return {
       provider: s.provider || "google",
+      target: s.targetLang || "es",
       deeplKey: s.deeplKey || "",
       libreUrl: s.libreUrl || "",
       libreKey: s.libreKey || "",
@@ -29,7 +30,6 @@
     const resp = await chrome.runtime.sendMessage({
       type: "jpo:translate",
       text,
-      target: "es",
       ...msgFields(),
     });
     if (resp && resp.ok) return resp.text || "";
@@ -50,7 +50,6 @@
       const resp = await chrome.runtime.sendMessage({
         type: "jpo:translate-batch",
         texts,
-        target: "es",
         ...msgFields(),
       });
       if (resp && resp.ok && Array.isArray(resp.texts)) {
