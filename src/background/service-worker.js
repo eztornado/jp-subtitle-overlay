@@ -394,17 +394,20 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
       }
       const port = localPort;
       const id = ++localSeq;
-      // timeout duro: un offscreen mudo nunca cuelga la promesa
-      // (y el listener se libera siempre, sin fugas en el port).
-      // Default 45 s (frases de vídeo); el test del popup pasa 180 s.
-      // El mensaje incluye el estado real del motor (storage) para
-      // distinguir "cargando X%" de un fallo real.
+      // timeout dinámico: si el motor aún no está 'ready', el primer
+      // job espera la carga completa (hasta 3 min); ya caliente, 90 s
+      let tmo = timeoutMs || 45000;
+      try {
+        const got = await chrome.storage.local.get("jpo:local-status");
+        const st = got["jpo:local-status"];
+        if (st && !/^ready/.test(st.state)) tmo = Math.max(tmo, 180000);
+      } catch (e) {}
       timer = setTimeout(async () => {
         if (onMsg) port.onMessage.removeListener(onMsg);
         let detail = "";
         try {
-          const got = await chrome.storage.local.get("jpo:local-status");
-          const st = got["jpo:local-status"];
+          const got2 = await chrome.storage.local.get("jpo:local-status");
+          const st = got2["jpo:local-status"];
           if (st && st.state) {
             detail =
               " — motor: " +
@@ -418,10 +421,10 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
           ok: false,
           error:
             "motor local sin respuesta (timeout " +
-            Math.round((timeoutMs || 45000) / 1000) +
+            Math.round(tmo / 1000) +
             " s)" + detail,
         });
-      }, timeoutMs || 45000);
+      }, tmo);
       onMsg = (resp) => {
         if (resp && resp.id === id) {
           port.onMessage.removeListener(onMsg);
@@ -450,6 +453,19 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
 }
 
 // ---------- mensajería ----------
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === "jpo-status") {
+    // el offscreen publica su estado por este puerto
+    statusPort = port;
+    port.onMessage.addListener((m) => {
+      if (m && m.patch) persistLocalStatus(m.patch);
+    });
+    port.onDisconnect.addListener(() => {
+      statusPort = null;
+    });
+  }
+});
+
 // auto-desactivación de NLLB-GPU: si el proceso de GPU muere mientras
 // un job nllb-gpu está en vuelo, se marca en storage y los siguientes
 // jobs van por WASM (estable) — sin bucles de crash

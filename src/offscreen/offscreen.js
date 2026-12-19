@@ -38,16 +38,34 @@ const NLLB_MODEL = "Xenova/nllb-200-distilled-600M";
 const NLLB_SRC = "jpn_Jpan";
 const NLLB_TGT = { es: "spa_Latn", en: "eng_Latn" };
 
-// publica el estado: memoria síncrona (la usan los jobs) + mensaje
-// al service worker, que es quien persiste en chrome.storage
+// publica el estado: memoria síncrona (la usan los jobs) + PUERTO
+// dedicado hacia el SW, que es quien persiste en chrome.storage
+// (runtime.sendMessage desde offscreen no es fiable; los puertos sí)
+let statusPort = null;
+function ensureStatusPort() {
+  if (statusPort) return statusPort;
+  try {
+    statusPort = chrome.runtime.connect({ name: "jpo-status" });
+    statusPort.onDisconnect.addListener(() => {
+      statusPort = null;
+    });
+  } catch (e) {
+    return null;
+  }
+  return statusPort;
+}
+
 function setStatus(patch) {
   if (patch.state) engineState = patch.state;
   if ("error" in patch) engineError = patch.error ?? null;
-  try {
-    chrome.runtime
-      .sendMessage({ type: "jpo:local-status", patch: { ...patch, engine: engineKind } })
-      .catch(() => {});
-  } catch (e) {}
+  const p = ensureStatusPort();
+  if (p) {
+    try {
+      p.postMessage({ patch: { ...patch, engine: engineKind } });
+    } catch (e) {
+      statusPort = null;
+    }
+  }
 }
 
 // opciones de generación anti-repetición / anti-atasco.
@@ -206,8 +224,7 @@ async function runJobs() {
 
 // ---- el puerto se registra PRIMERO: garantiza respuesta siempre ----
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== "jpo-local") return;
-  port.onMessage.addListener((msg) => {
+  if (port.name !== "jpo-local") return;  port.onMessage.addListener((msg) => {
     // el modelo lo pide el SW en cada mensaje; arranque perezoso si
     // aún no hay ninguno cargado ('nllb-gpu' = NLLB intentando WebGPU)
     const wanted =
