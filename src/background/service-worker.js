@@ -303,26 +303,42 @@ async function ensureOffscreen() {
 
 function localTranslate(texts, urgent, target) {
   return new Promise(async (resolve) => {
+    let settled = false;
+    let onMsg = null;
+    let timer = 0;
+    const done = (v) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(v);
+    };
     try {
       await ensureOffscreen();
       if (!localPort) {
         localPort = chrome.runtime.connect({ name: "jpo-local" });
         localPort.onDisconnect.addListener(() => {
           localPort = null;
+          done({ ok: false, error: "motor local desconectado" });
         });
       }
       const port = localPort;
       const id = ++localSeq;
-      const onMsg = (resp) => {
+      // timeout duro: un offscreen mudo nunca cuelga la promesa
+      // (y el listener se libera siempre, sin fugas en el port)
+      timer = setTimeout(() => {
+        if (onMsg) port.onMessage.removeListener(onMsg);
+        done({ ok: false, error: "motor local sin respuesta (timeout 30 s)" });
+      }, 30000);
+      onMsg = (resp) => {
         if (resp && resp.id === id) {
           port.onMessage.removeListener(onMsg);
-          resolve(resp);
+          done(resp);
         }
       };
       port.onMessage.addListener(onMsg);
       port.postMessage({ id, texts, urgent, target });
     } catch (e) {
-      resolve({ ok: false, error: String(e?.message || e) });
+      done({ ok: false, error: String(e?.message || e) });
     }
   });
 }

@@ -15,18 +15,25 @@
 
 const STORE = "jpo:local-status";
 
-function setStatus(patch) {
-  chrome.storage.local.get(STORE, (o) => {
-    const cur = o[STORE] || {};
-    const next = { ...cur, ...patch, ts: Date.now() };
-    engineState = next.state || engineState;
-    engineError = next.error || null;
-    chrome.storage.local.set({ [STORE]: next });
-  });
-}
-
 let engineState = "starting";
 let engineError = null;
+let statusChain = Promise.resolve();
+
+function setStatus(patch) {
+  // memoria síncrona (la usan los jobs): nunca queda desfasada
+  if (patch.state) engineState = patch.state;
+  if ("error" in patch) engineError = patch.error ?? null;
+  // storage serializado: conserva el orden entre escrituras
+  statusChain = statusChain
+    .then(() => chrome.storage.local.get(STORE))
+    .then((o) => {
+      const cur = o[STORE] || {};
+      return chrome.storage.local.set({
+        [STORE]: { ...cur, ...patch, ts: Date.now() },
+      });
+    })
+    .catch(() => {});
+}
 
 let pipeline = null;
 let env = null;
@@ -70,6 +77,24 @@ async function runJobs() {
     // prioridad: la frase visible (urgent) por delante de la precarga
     jobs.sort((a, b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0));
     const job = jobs.shift();
+
+    // mientras el motor carga, la petición urgente (frase visible o
+    // «Probar traducción») ESPERA en cola — init() relanza runJobs()
+    // al terminar. La precarga falla sin más: el translator la
+    // re-encola. El SW corta con su timeout de 30 s si tarda demasiado.
+    if (
+      engineState === "starting" ||
+      engineState === "loading-import" ||
+      engineState === "loading"
+    ) {
+      if (job.urgent) {
+        jobs.unshift(job);
+        break;
+      }
+      job.res({ ok: false, error: "motor local cargando (" + engineState + ")" });
+      continue;
+    }
+
     // exige solo los modelos que la ruta del destino realmente usa:
     // inglés nunca necesita en→es
     if (!ja2en || (job.target !== "en" && !en2es)) {
@@ -168,6 +193,8 @@ async function init() {
     setStatus({ state: "error", error: String(e?.message || e) });
     console.debug("[JPO offscreen] error de carga:", e);
   }
+  // el motor terminó (listo o roto): procesa las urgentes en espera
+  runJobs();
 }
 
 init();
