@@ -209,7 +209,7 @@ $("test").addEventListener("click", async () => {
 
 // diagnóstico eslabón a eslabón: ajustes → offscreen → puerto → motor
 $("diag").addEventListener("click", async () => {
-  const out = $("diag");
+  const out = $("diag-out");
   out.hidden = false;
   const lines = [];
   const put = (s) => { lines.push(s); out.textContent = lines.join("\n"); };
