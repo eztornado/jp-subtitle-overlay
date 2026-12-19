@@ -75,7 +75,12 @@ function renderLocalStatus(st) {
   if (st.state === "ready") {
     el.textContent =
       "✔ listo · " + (st.device === "webgpu" ? "WebGPU" : "CPU/WASM");
-  } else if (st.state === "loading") {
+  } else if (st.state === "ready-en") {
+    el.textContent =
+      "✔ listo (ja→en) · " +
+      (st.device === "webgpu" ? "WebGPU" : "CPU/WASM") +
+      (st.error ? " · es: " + st.error : "");
+  } else if (st.state === "loading" || st.state === "loading-import") {
     el.textContent =
       "⏳ cargando" +
       (st.pct ? " " + st.pct + "%" : "") +

@@ -341,14 +341,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             } catch (e) {}
             batchController = null;
           }
-          const texts = await doTranslateBatch({
-            texts: [msg.text],
-            target: msg.target,
-            provider: msg.provider,
-            deeplKey: msg.deeplKey,
-            libreUrl: msg.libreUrl,
-            libreKey: msg.libreKey,
-          });
+          const texts = await doTranslateBatch(
+            {
+              texts: [msg.text],
+              target: msg.target,
+              provider: msg.provider,
+              urgent: true,
+              deeplKey: msg.deeplKey,
+              libreUrl: msg.libreUrl,
+              libreKey: msg.libreKey,
+            },
+            // los proveedores de red también pueden colgarse
+            AbortSignal.timeout(25000)
+          );
           sendResponse({ ok: true, text: texts[0] || "" });
           break;
         }

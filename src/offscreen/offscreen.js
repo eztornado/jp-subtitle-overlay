@@ -2,38 +2,45 @@
    JP Overlay — motor de traducción LOCAL (offscreen document)
    Corre transformers.js + ONNX dentro de la propia extensión:
      · ja→en y en→es con opus-mt cuantizado (q8)
-     · device: WebGPU (tu GTX 1650) con fallback a WASM/CPU
-   Se comunica con el service worker por un puerto (jpo-local) y
-   publica su estado en chrome.storage.local (jpo:local-status).
-   Cola de trabajos con prioridad: la frase visible (urgent)
-   salta por delante de la precarga.
-   ============================================================ */
-import { pipeline, env } from "../vendor/transformers/transformers.min.js";
+     · device: WebGPU (tu GPU) con fallback a WASM/CPU
 
-// modelos: primero los locales (vendor/hf, instalados por setup.sh);
-// si falta algo, descarga remota desde HuggingFace (y caché del
-// navegador para las siguientes veces)
-env.allowLocalModels = true;
-env.allowRemoteModels = true;
-env.localModelPath = chrome.runtime.getURL("vendor/hf/");
-env.backends.onnx.wasm.wasmPaths = chrome.runtime.getURL("vendor/transformers/");
+   Robustez:
+     · El puerto (jpo-local) se registra ANTES de cargar el motor:
+       nunca hay mensajes al vacío — los jobs se responden con el
+       estado real del motor aunque este aún cargue o haya fallado.
+     · El import de transformers.js es dinámico y captura el error
+       exacto, que se publica en jpo:local-status (visible en popup).
+     · El service worker aplica un timeout a cada job (30 s).
+   ============================================================ */
 
 const STORE = "jpo:local-status";
 
 function setStatus(patch) {
   chrome.storage.local.get(STORE, (o) => {
     const cur = o[STORE] || {};
-    chrome.storage.local.set({
-      [STORE]: { ...cur, ...patch, ts: Date.now() },
-    });
+    const next = { ...cur, ...patch, ts: Date.now() };
+    engineState = next.state || engineState;
+    engineError = next.error || null;
+    chrome.storage.local.set({ [STORE]: next });
   });
 }
 
+let engineState = "starting";
+let engineError = null;
+
+let pipeline = null;
+let env = null;
 let ja2en = null;
 let en2es = null;
 
 const jobs = [];
 let running = false;
+
+function pick(o) {
+  if (!o) return "";
+  if (typeof o === "string") return o;
+  return o.translation_text ?? o.text ?? "";
+}
 
 async function detectDevice() {
   if (!navigator.gpu) return "wasm";
@@ -42,43 +49,6 @@ async function detectDevice() {
     return adapter ? "webgpu" : "wasm";
   } catch (e) {
     return "wasm";
-  }
-}
-
-function pick(o) {
-  if (!o) return "";
-  if (typeof o === "string") return o;
-  return o.translation_text ?? o.text ?? "";
-}
-
-async function init() {
-  try {
-    const device = await detectDevice();
-    setStatus({ state: "loading", device, error: null });
-    console.debug("[JPO offscreen] dispositivo:", device);
-
-    const opts = {
-      dtype: "q8",
-      device,
-      progress_callback: (p) => {
-        if (p && p.status === "progress" && p.total) {
-          setStatus({
-            state: "loading",
-            device,
-            file: p.file || "",
-            pct: Math.round((p.loaded / p.total) * 100),
-          });
-        }
-      },
-    };
-
-    ja2en = await pipeline("translation", "Xenova/opus-mt-ja-en", opts);
-    en2es = await pipeline("translation", "Xenova/opus-mt-en-es", opts);
-    setStatus({ state: "ready", device, error: null, pct: 100 });
-    console.debug("[JPO offscreen] motor listo");
-  } catch (e) {
-    setStatus({ state: "error", error: String(e?.message || e) });
-    console.debug("[JPO offscreen] error de carga:", e);
   }
 }
 
@@ -103,7 +73,14 @@ async function runJobs() {
     // exige solo los modelos que la ruta del destino realmente usa:
     // inglés nunca necesita en→es
     if (!ja2en || (job.target !== "en" && !en2es)) {
-      job.res({ ok: false, error: "motor local aún cargando" });
+      job.res({
+        ok: false,
+        error:
+          "motor local no listo (" +
+          engineState +
+          (engineError ? ": " + engineError : "") +
+          ")",
+      });
       continue;
     }
     try {
@@ -116,6 +93,7 @@ async function runJobs() {
   running = false;
 }
 
+// ---- el puerto se registra PRIMERO: garantiza respuesta siempre ----
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "jpo-local") return;
   port.onMessage.addListener((msg) => {
@@ -123,11 +101,73 @@ chrome.runtime.onConnect.addListener((port) => {
       texts: msg.texts || [],
       target: msg.target || "es",
       urgent: !!msg.urgent,
-      res: (resp) => port.postMessage({ id: msg.id, ...resp }),
+      res: (resp) => {
+        try {
+          port.postMessage({ id: msg.id, ...resp });
+        } catch (e) {}
+      },
     });
     runJobs();
   });
 });
 
-setStatus({ state: "starting" });
+setStatus({ state: "starting", error: null });
+
+// ---- carga del motor (dinámica, con diagnóstico) ----
+async function init() {
+  try {
+    setStatus({ state: "loading-import" });
+    const mod = await import("../vendor/transformers/transformers.min.js");
+    pipeline = mod.pipeline;
+    env = mod.env;
+
+    // modelos: primero los locales (vendor/hf, instalados por setup.sh);
+    // si falta algo, descarga remota desde HuggingFace (y caché del
+    // navegador para las siguientes veces)
+    env.allowLocalModels = true;
+    env.allowRemoteModels = true;
+    env.localModelPath = chrome.runtime.getURL("vendor/hf/");
+    env.backends.onnx.wasm.wasmPaths = chrome.runtime.getURL(
+      "vendor/transformers/"
+    );
+
+    const device = await detectDevice();
+    setStatus({ state: "loading", device, error: null });
+    console.debug("[JPO offscreen] dispositivo:", device);
+
+    const opts = {
+      dtype: "q8",
+      device,
+      progress_callback: (p) => {
+        if (p && p.status === "progress" && p.total) {
+          setStatus({
+            state: "loading",
+            device,
+            file: p.file || "",
+            pct: Math.round((p.loaded / p.total) * 100),
+          });
+        }
+      },
+    };
+
+    ja2en = await pipeline("translation", "Xenova/opus-mt-ja-en", opts);
+
+    try {
+      en2es = await pipeline("translation", "Xenova/opus-mt-en-es", opts);
+      setStatus({ state: "ready", device, error: null, pct: 100 });
+    } catch (e) {
+      // en→es opcional: la ruta a inglés sigue funcionando
+      setStatus({
+        state: "ready-en",
+        device,
+        error: "en→es no cargó: " + String(e?.message || e),
+      });
+    }
+    console.debug("[JPO offscreen] motor listo");
+  } catch (e) {
+    setStatus({ state: "error", error: String(e?.message || e) });
+    console.debug("[JPO offscreen] error de carga:", e);
+  }
+}
+
 init();
