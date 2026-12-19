@@ -40,12 +40,34 @@ const NLLB_TGT = { es: "spa_Latn", en: "eng_Latn" };
 
 // publica el estado: memoria síncrona (la usan los jobs) + PUERTO
 // dedicado hacia el SW, que es quien persiste en chrome.storage
-// (runtime.sendMessage desde offscreen no es fiable; los puertos sí)
+// con ACK y reenvío: los puertos mueren en silencio cuando el SW
+// se recicla — sin ACK no sabemos si llegó
 let statusPort = null;
+let statusSeq = 0;
+const statusPending = new Map(); // id → {patch, timer, tries}
+
+function flushStatus() {
+  for (const [id, item] of statusPending) {
+    try {
+      statusPort.postMessage({ id, patch: { ...item.patch, engine: engineKind } });
+    } catch (e) {
+      statusPort = null; // puerto muerto: el latido lo reconecta
+      return;
+    }
+  }
+}
+
 function ensureStatusPort() {
   if (statusPort) return statusPort;
   try {
     statusPort = chrome.runtime.connect({ name: "jpo-status" });
+    statusPort.onMessage.addListener((m) => {
+      if (m && m.ack && statusPending.has(m.ack)) {
+        const item = statusPending.get(m.ack);
+        clearTimeout(item.timer);
+        statusPending.delete(m.ack);
+      }
+    });
     statusPort.onDisconnect.addListener(() => {
       statusPort = null;
     });
@@ -59,13 +81,29 @@ function setStatus(patch) {
   if (patch.state) engineState = patch.state;
   if ("error" in patch) engineError = patch.error ?? null;
   const p = ensureStatusPort();
-  if (p) {
+  if (!p) return;
+  const id = "st-" + ++statusSeq;
+  const item = { patch: { ...patch, engine: engineKind }, tries: 0, timer: 0 };
+  statusPending.set(id, item);
+  const send = () => {
+    item.tries++;
     try {
-      p.postMessage({ patch: { ...patch, engine: engineKind } });
+      p.postMessage({ id, patch: { ...item.patch, engine: engineKind } });
     } catch (e) {
       statusPort = null;
     }
-  }
+  };
+  item.timer = setTimeout(() => {
+    if (statusPending.has(id)) {
+      if (item.tries < 3) {
+        ensureStatusPort(); // reconecta si murió
+        send();
+      } else {
+        statusPending.delete(id); // desistimos (el estado en memoria manda)
+      }
+    }
+  }, 1500 * item.tries);
+  send();
 }
 
 // traza del lado offscreen: viaja por el mismo puerto jpo-status y

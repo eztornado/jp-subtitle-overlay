@@ -20,6 +20,7 @@
   // ---- puerto directo al motor local (el content vive con la pestaña) ----
   let localPort = null;
   let localSeq = 0;
+  let gpuHangs = 0; // cuelgues consecutivos con NLLB-GPU → fusible
 
   function msgFields() {
     const s = JPO.settings || {};
@@ -72,7 +73,26 @@
         resolve(v);
       };
       timer = setTimeout(() => {
-        done({ ok: false, error: "motor local sin respuesta (timeout " + Math.round(timeoutMs / 1000) + " s)" });
+        // el documento se colgó (p. ej. compilación WebGPU eterna):
+        // rompemos nuestro puerto y pedimos al SW que cure el zombi;
+        // 2 cuelgues seguidos con GPU → fusible a WASM persistente
+        if (on && localPort) {
+          try { localPort.onMessage.removeListener(on); } catch (e) {}
+        }
+        try { localPort && localPort.disconnect(); } catch (e) {}
+        localPort = null;
+        if (engine === "nllb-gpu") {
+          gpuHangs++;
+          if (gpuHangs >= 2) {
+            try {
+              chrome.storage.local.set({ "jpo:nllbGpuFailed": true });
+            } catch (e) {}
+          }
+        }
+        try {
+          chrome.runtime.sendMessage({ type: "jpo:offscreen-recreate" }).catch(() => {});
+        } catch (e) {}
+        done({ ok: false, error: "motor colgado (timeout " + Math.round(timeoutMs / 1000) + " s) — offscreen recreado" });
       }, timeoutMs);
       try {
         await ensureOffscreenViaSW();
@@ -85,7 +105,10 @@
         }
         const id = "c" + ++localSeq;
         on = (m) => {
-          if (m && m.id === id) done(m);
+          if (m && m.id === id) {
+            gpuHangs = 0;
+            done(m);
+          }
         };
         localPort.onMessage.addListener(on);
         localPort.postMessage({
@@ -194,12 +217,13 @@
       const hit = mem.get(text);
       if (hit && hit.lang === fields.target) return hit.tr;
 
-      // local: puerto directo (los timeouts viven en la pestaña)
+      // local: puerto directo (los timeouts viven en la pestaña);
+      // reintenta 1 vez — tras un cuelgue el offscreen se ha recreado
       if ((fields.provider || "google").toLowerCase() === "local") {
         urgentBusy = true;
         try {
           const engine = await localEngineName(fields);
-          const resp = await askLocal(
+          let resp = await askLocal(
             [text],
             fields.target,
             engine,
@@ -207,6 +231,17 @@
             150000,
             true
           );
+          if (!(resp && resp.ok)) {
+            // 2º intento contra el offscreen ya recreado/curado
+            resp = await askLocal(
+              [text],
+              fields.target,
+              engine,
+              ctx,
+              120000,
+              true
+            );
+          }
           const out =
             resp && resp.ok && resp.texts && resp.texts[0] ? resp.texts[0] : "";
           if (!out) {

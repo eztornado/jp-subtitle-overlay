@@ -528,7 +528,13 @@ chrome.runtime.onConnect.addListener((port) => {
     // el offscreen publica su estado por este puerto
     statusPort = port;
     port.onMessage.addListener((m) => {
-      if (m && m.patch) persistLocalStatus(m.patch);
+      if (m && m.patch) {
+        persistLocalStatus(m.patch);
+        try {
+          port.postMessage({ ack: m.id });
+        } catch (e) {}
+      }
+      if (m && m.log) swlog(m.log);
     });
     port.onDisconnect.addListener(() => {
       statusPort = null;
