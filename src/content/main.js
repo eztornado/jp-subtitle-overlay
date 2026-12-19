@@ -81,10 +81,14 @@
       settings = { ...DEFAULTS, ...(changes["jpo:settings"].newValue || {}) };
       JPO.settings = settings;
 
-      // cambio de idioma destino: invalida las cachés de sesión y el
-      // contexto, y fuerza re-traducción de la frase visible (los
-      // valores del SW siguen cacheados por idioma)
-      if ((prev.targetLang || "es") !== (settings.targetLang || "es")) {
+      // cambio de idioma destino o de motor local: invalida las
+      // cachés de sesión y el contexto, y fuerza re-traducción de la
+      // frase visible (las claves del SW ya separan por idioma/motor)
+      const langChanged =
+        (prev.targetLang || "es") !== (settings.targetLang || "es");
+      const engineChanged =
+        (prev.localModel || "opus") !== (settings.localModel || "opus");
+      if (langChanged || engineChanged) {
         const wasKey = currentKey;
         if (JPO.translator && JPO.translator.reset) JPO.translator.reset();
         cache.clear();
@@ -385,7 +389,9 @@
 
     const [tokens, es] = await Promise.all([
       JPO.tokenizer.tokenize(text).catch(() => null),
-      settings.showEs ? JPO.translator.translate(text) : "",
+      settings.showEs
+        ? JPO.translator.translate(text, getContextFor())
+        : "",
     ]);
 
     entry.tokens = tokens || [];
@@ -430,6 +436,17 @@
     if (texts.length) JPO.translator.warm(texts);
   }
 
+  // frases previas para dar contexto al motor local (lo asigna el
+  // provider activo; devuelve hasta 2 frases anteriores a la actual)
+  function getContextFor() {
+    try {
+      const ctx = JPO.ui.getContext && JPO.ui.getContext();
+      return Array.isArray(ctx) ? ctx.slice(-2).filter(Boolean) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
   // ---------- API para los proveedores ----------
   JPO.ui = {
     renderCue,
@@ -440,6 +457,7 @@
     ensureOverlay,
     setNativeSubsHidden,
     prefetch,
+    getContext: null,
   };
 
   // ---------- arranque ----------

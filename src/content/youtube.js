@@ -190,5 +190,14 @@
         });
       }
     });
+
+    // frases previas para el contexto del motor local
+    ui.getContext = () => {
+      if (lastIdx <= 0) return [];
+      return cues
+        .slice(Math.max(0, lastIdx - 2), lastIdx)
+        .map((c) => c.text)
+        .filter(Boolean);
+    };
   };
 })();

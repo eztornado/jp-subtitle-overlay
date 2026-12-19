@@ -29,6 +29,11 @@ function cacheKey(msg) {
     ":" +
     (msg.target || "es") +
     ":" +
+    // el motor local tiene variantes (opus/nllb): sus traducciones no
+    // deben mezclarse en la misma clave
+    ((msg.provider || "google").toLowerCase() === "local"
+      ? (msg.localModel || "opus") + ":"
+      : "") +
     fnv1a(msg.text || "")
   );
 }
@@ -157,6 +162,7 @@ async function doTranslateBatch(msg, signal) {
       text: texts[i],
       provider: msg.provider,
       target: msg.target,
+      localModel: msg.localModel,
     });
     if (cached != null) results[i] = cached;
     else missingIdx.push(i);
@@ -171,7 +177,12 @@ async function doTranslateBatch(msg, signal) {
         case "local": {
           // localTranslate responde {ok, texts|error}: comprueba el
           // contrato y propaga el error (nada de "" como traducción)
-          const resp = await localTranslate(fresh, !!msg.urgent, msg.target);
+          const resp = await localTranslate(
+            fresh,
+            !!msg.urgent,
+            msg.target,
+            Array.isArray(msg.ctx) ? msg.ctx.slice(-2) : null
+          );
           if (!resp || !resp.ok || !Array.isArray(resp.texts)) {
             throw new Error(
               (resp && resp.error) || "motor local sin respuesta"
@@ -201,9 +212,16 @@ async function doTranslateBatch(msg, signal) {
     missingIdx.forEach((origIdx, j) => {
       const tr = (trs && trs[j]) || "";
       results[origIdx] = tr;
-      if (tr) {
+      if (tr && !msg.ctx) {
+        // no persistir traducciones hechas CON contexto: la versión por
+        // frase pura la llena la precarga (determinista, sin ctx viejo)
         cacheSet(
-          { text: texts[origIdx], provider: msg.provider, target: msg.target },
+          {
+            text: texts[origIdx],
+            provider: msg.provider,
+            target: msg.target,
+            localModel: msg.localModel,
+          },
           tr
         ).catch(() => {});
       }
@@ -310,7 +328,7 @@ async function ensureOffscreen() {
   }
 }
 
-function localTranslate(texts, urgent, target) {
+function localTranslate(texts, urgent, target, ctx) {
   return new Promise(async (resolve) => {
     let settled = false;
     let onMsg = null;
@@ -345,7 +363,7 @@ function localTranslate(texts, urgent, target) {
         }
       };
       port.onMessage.addListener(onMsg);
-      port.postMessage({ id, texts, urgent, target });
+      port.postMessage({ id, texts, urgent, target, ctx });
     } catch (e) {
       // si postMessage lanzó (port muerto), libera también el listener
       if (onMsg) {
@@ -378,6 +396,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               target: msg.target,
               provider: msg.provider,
               urgent: true,
+              ctx: Array.isArray(msg.ctx) ? msg.ctx.slice(-2) : null,
+              localModel: msg.localModel,
               deeplKey: msg.deeplKey,
               libreUrl: msg.libreUrl,
               libreKey: msg.libreKey,

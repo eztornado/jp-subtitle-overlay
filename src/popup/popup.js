@@ -4,6 +4,7 @@ const DEFAULTS = {
   enabled: true,
   provider: "google",
   targetLang: "es",
+  localModel: "opus",
   deeplKey: "",
   libreUrl: "http://localhost:5000",
   libreKey: "",
@@ -31,6 +32,7 @@ async function load() {
   $("enabled").checked = settings.enabled;
   $("provider").value = settings.provider;
   $("targetLang").value = settings.targetLang || "es";
+  $("localModel").value = settings.localModel || "opus";
   $("deeplKey").value = settings.deeplKey;
   $("libreUrl").value = settings.libreUrl;
   $("libreKey").value = settings.libreKey;
@@ -61,6 +63,7 @@ function updateProviderRows() {
   $("row-libre").hidden = p !== "libre";
   $("row-libre-key").hidden = p !== "libre";
   $("row-local").hidden = p !== "local";
+  $("row-local-model").hidden = p !== "local";
 }
 
 // estado del motor local (lo publica el offscreen document)
@@ -74,7 +77,9 @@ function renderLocalStatus(st) {
   if (!el) return;
   if (st.state === "ready") {
     el.textContent =
-      "✔ listo · " + (st.device === "webgpu" ? "WebGPU" : "CPU/WASM");
+      "✔ listo · " +
+      (st.device === "webgpu" ? "WebGPU" : "CPU/WASM") +
+      (st.engine === "nllb" ? " · NLLB" : "");
   } else if (st.state === "ready-en") {
     el.textContent =
       "✔ listo (ja→en) · " +
@@ -105,6 +110,7 @@ async function save() {
     enabled: $("enabled").checked,
     provider: $("provider").value,
     targetLang: $("targetLang").value || "es",
+    localModel: $("localModel").value || "opus",
     deeplKey: $("deeplKey").value.trim(),
     libreUrl: $("libreUrl").value.trim(),
     libreKey: $("libreKey").value.trim(),
@@ -137,7 +143,7 @@ function debouncedSave() {
 }
 
 for (const id of [
-  "enabled", "provider", "targetLang", "deeplKey", "libreUrl", "libreKey",
+  "enabled", "provider", "targetLang", "localModel", "deeplKey", "libreUrl", "libreKey",
   "fontSize", "bgOpacity", "youtubeBottom", "netflixBottom", "syncOffsetMs",
   "historyLines", "showNext",
   "colors", "furigana", "dictEs", "showEs", "hideNativeSubs",
@@ -178,6 +184,7 @@ $("test").addEventListener("click", async () => {
       type: "jpo:translate",
       text: "猫が寝転がって日向ぼっこをしている。",
       target: settings.targetLang || "es",
+      localModel: settings.localModel || "opus",
       provider: settings.provider,
       deeplKey: settings.deeplKey,
       libreUrl: settings.libreUrl,

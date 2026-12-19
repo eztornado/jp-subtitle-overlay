@@ -29,7 +29,7 @@ YouTube y Netflix en cualquier navegador con motor Chromium
 | Tooltip por palabra | lectura, tipo de palabra, forma base y significado en español |
 | Furigana opcional | lectura en hiragana sobre los kanji (ruby) |
 | Contexto | 1–2 frases anteriores (azul) y la siguiente (gris), mismo tamaño, con traducción |
-| Traducción de la frase | **Local (WebGPU, dentro de la extensión)** · Google (sin key) · **DeepL** (key gratuita) · LibreTranslate, con caché — **idioma configurable: español o inglés** |
+| Traducción de la frase | **Local (WebGPU, dentro de la extensión)** · Google (sin key) · **DeepL** (key gratuita) · LibreTranslate, con caché — **idioma configurable: español o inglés**, **modelo local: opus-mt (compacto) o NLLB-600M (calidad)** |
 | Sincronía | calibración automática en Netflix + ajuste manual (±5 s); retención inteligente de frases |
 | YouTube | pista `timedtext` (json3) + URLs firmadas espiadas por `webRequest`; fallback a los CC del reproductor |
 | Netflix | pista **TTML completa** capturada desde `*.nflxvideo.net`; fallback al DOM de `player-timedtext` |
