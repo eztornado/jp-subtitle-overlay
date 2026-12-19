@@ -38,12 +38,17 @@
       });
       if (resp && resp.ok) return resp.text || "";
       JPO.log?.("traducción fallida: " + (resp && resp.error));
+      JPO.lastTranslateError = String((resp && resp.error) || "").slice(0, 120);
       return "";
     } catch (e) {
       // extensión recargada con la pestaña vieja abierta: el content
       // script queda huérfano y todos los mensajes fallan
-      if (/invalidated|receiving end/i.test(String(e?.message || e))) {
+      const msg = String(e?.message || e);
+      if (/invalidated|receiving end/i.test(msg)) {
         JPO.invalidated = true;
+        JPO.lastTranslateError = "pestaña huérfana — recarga (F5)";
+      } else {
+        JPO.lastTranslateError = msg.slice(0, 120);
       }
       return "";
     }

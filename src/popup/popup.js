@@ -214,6 +214,20 @@ $("diag").addEventListener("click", async () => {
   const lines = [];
   const put = (s) => { lines.push(s); out.textContent = lines.join("\n"); };
 
+  // 0) estado publicado por la PESTAÑA del vídeo (content script)
+  const tab = got["jpo:tab-status"];
+  if (tab) {
+    const age = Math.round((Date.now() - (tab.ts || 0)) / 1000);
+    put("0) pestaña: provider=" + tab.provider + " · modelo=" + tab.model +
+        " · cues=" + tab.cues + " · frase='" + (tab.current || "—") + "'" +
+        " · hace " + age + " s" +
+        (tab.invalidated ? " · ⚠ HUÉRFANA (recarga la pestaña con F5)" : "") +
+        (tab.lastError ? " · ⚠ último error: " + tab.lastError : ""));
+    if (age > 60) put("   (sin actividad hace " + age + " s: ¿el vídeo está en pausa o sin subtítulos?)");
+  } else {
+    put("0) pestaña: SIN ESTADO — el content script del vídeo no se ha ejecutado o es de una versión antigua → recarga la pestaña con F5");
+  }
+
   // 1) ajustes
   const got = await chrome.storage.local.get(["jpo:settings", "jpo:local-status", "jpo:nllbGpuFailed"]);
   const s = got["jpo:settings"] || {};
