@@ -95,10 +95,29 @@ fetch_model "Xenova/opus-mt-en-es"
 # NLLB-600M (opcional): mejor calidad, ja→es directo. También se puede
 # activar desde el popup sin ejecutar esto — se descargará solo con
 # barra de progreso la primera vez.
-if [ "${1:-}" = "--nllb" ] || [ "${1:-}" = "--all" ]; then
-  fetch_model "Xenova/nllb-200-distilled-600M"
+fetch_model "Xenova/nllb-200-distilled-600M"
+
+# Variantes fp16 para WebGPU (los q8/int8 cuelgan en algunos GPUs)
+download_fp16() {
+  local repo="$1" name; name=$(basename "$repo")
+  local dir="vendor/hf/$repo/onnx"
+  mkdir -p "$dir"
+  for f in encoder_model_fp16 decoder_model_merged_fp16; do
+    if [ ! -f "$dir/$f.onnx" ]; then
+      echo "→ $name/$f.onnx"
+      curl -fsSL --retry 2 "https://huggingface.co/$repo/resolve/main/onnx/$f.onnx" -o "$dir/$f.onnx" \
+        && echo "   ✔ $(du -h "$dir/$f.onnx" | cut -f1)" || echo "   ✖ fallo"
+    else
+      echo "· $name/$f ya está"
+    fi
+  done
+}
+if [ "${1:-}" = "--gpu" ] || [ "${1:-}" = "--all" ]; then
+  download_fp16 "Xenova/nllb-200-distilled-600M"
+  download_fp16 "Xenova/opus-mt-ja-en"
+  download_fp16 "Xenova/opus-mt-en-es"
 else
-  echo "· NLLB-600M omitido (opcional: ./setup.sh --nllb)"
+  echo "· variantes fp16 para GPU omitidas (opcional: ./setup.sh --gpu)"
 fi
 
 echo

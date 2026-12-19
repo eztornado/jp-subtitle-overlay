@@ -351,21 +351,23 @@ async function init() {
     );
 
     // MEMORIA: residencia exclusiva — requestEngine ya liberó la otra
-    // familia. NLLB SOLO usa WebGPU si gpuWanted (casilla activa Y
-    // fusible sin saltar: tras 2 cuelgues el SW manda gpuWanted=false)
-    // y la VRAM es suficiente; si no, WASM (estable, 2,4 s/frase).
+    // familia. DTYPES canónicos: WebGPU → fp16 (los q8/int8 son
+    // problemáticos en el EP de WebGPU: ops sin soporte → cuelgues);
+    // WASM → q8. NLLB SOLO va a WebGPU si gpuWanted (casilla activa Y
+    // fusible sin saltar) y VRAM suficiente; si no, WASM.
     deviceType =
       engineKind === "nllb"
         ? gpuWanted
           ? await detectNllbDevice()
           : "wasm"
         : await detectDevice();
-    offlog("init: device=" + deviceType + " kind=" + engineKind);
+    const dtype = deviceType === "webgpu" ? "fp16" : "q8";
+    offlog("init: device=" + deviceType + " dtype=" + dtype + " kind=" + engineKind);
     setStatus({ state: "loading", device: deviceType, error: null });
-    console.debug("[JPO offscreen] dispositivo:", deviceType, "· motor:", engineKind);
+    console.debug("[JPO offscreen] dispositivo:", deviceType, "· dtype:", dtype, "· motor:", engineKind);
 
     const opts = {
-      dtype: "q8",
+      dtype,
       device: deviceType,
       progress_callback: (() => {
         // throttle: publica solo si cambia el fichero o el pct ≥ 2
@@ -398,6 +400,7 @@ async function init() {
           });
           deviceType = "wasm";
           opts.device = "wasm";
+          opts.dtype = "q8"; // los fp16 no aplican en WASM
           mainPipe = await pipeline("translation", NLLB_MODEL, opts);
         } else {
           throw e;
