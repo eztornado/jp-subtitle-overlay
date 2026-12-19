@@ -424,7 +424,7 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
         urgent,
         target,
         ctx,
-        engine: engineName,
+        engine,
       });
     } catch (e) {
       // si postMessage lanzó (port muerto), libera también el listener
