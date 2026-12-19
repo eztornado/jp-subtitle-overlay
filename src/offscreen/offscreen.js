@@ -24,6 +24,7 @@ let engineState = "starting";
 let engineError = null;
 let engineKind = "opus"; // 'opus' | 'nllb'
 let gpuWanted = false; // NLLB intentará WebGPU solo si true (fusible: false)
+let loadedKind = null; // motor realmente cargado (null = nada residente)
 let deviceType = "wasm";
 
 let pipeline = null;
