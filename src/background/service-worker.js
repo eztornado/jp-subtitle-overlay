@@ -550,6 +550,7 @@ async function markNllbGpuFailure(reason) {
   } catch (e) {}
 }
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg && msg.type) swlog("msg " + msg.type + (msg.text ? " " + String(msg.text).slice(0, 10) : ""));
   (async () => {
     try {
       switch (msg && msg.type) {
@@ -567,6 +568,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               }),
               15000
             );
+            sendResponse({ ok: true });
+          } catch (e) {
+            sendResponse({ ok: false, error: String(e?.message || e) });
+          }
+          break;
+        }
+        case "jpo:ensure-offscreen": {
+          // petición corta del content: garantiza el offscreen y
+          // responde AL INSTANTE — los jobs van directos por puerto
+          try {
+            ensureOffscreen(); // sin await: el ping/curación sigue solo
             sendResponse({ ok: true });
           } catch (e) {
             sendResponse({ ok: false, error: String(e?.message || e) });
