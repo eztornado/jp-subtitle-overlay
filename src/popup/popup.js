@@ -270,17 +270,21 @@ $("diag").addEventListener("click", async () => {
   };
 
   put("4) probando puerto directo al motor (≈30 s la 1ª vez)…");
+  let diagPortOk = false;
   try {
     const { resp, secs } = await tryPort("a");
     if (resp.ok) {
+      diagPortOk = true;
       put("4) ✔ motor respondió en " + secs + " s → " + (resp.texts && resp.texts[0]));
     } else {
       put("4) ✖ " + (resp.error || "sin respuesta") + " — recreando el offscreen y reintentando…");
       const rec = await chrome.runtime.sendMessage({ type: "jpo:offscreen-recreate" });
       put("   recreación: " + (rec && rec.ok ? "OK" : "✖ " + (rec && rec.error)));
       const { resp: resp2, secs: secs2 } = await tryPort("b");
-      if (resp2.ok) put("4b) ✔ tras recrear: respondió en " + secs2 + " s → " + (resp2.texts && resp2.texts[0]));
-      else put("4b) ✖ tras recrear: " + (resp2.error || "sin respuesta"));
+      if (resp2.ok) {
+        diagPortOk = true;
+        put("4b) ✔ tras recrear: respondió en " + secs2 + " s → " + (resp2.texts && resp2.texts[0]));
+      } else put("4b) ✖ tras recrear: " + (resp2.error || "sin respuesta"));
     }
   } catch (e) {
     put("4) ✖ puerto: " + (e?.message || e));
@@ -288,10 +292,14 @@ $("diag").addEventListener("click", async () => {
 
   // 5) conclusión
   const st2 = (await chrome.storage.local.get("jpo:local-status"))["jpo:local-status"];
-  if (st2 && /^ready/.test(st2.state)) {
-    put("5) ✔ motor listo — si el vídeo sigue sin traducir, pulsa F5 en la pestaña del vídeo (el content script puede quedar huérfano tras recargar la extensión)");
+  if (diagPortOk) {
+    put("5) ✔ EL MOTOR FUNCIONA (tradujo por puerto)" +
+        (/^ready/.test(st2 && st2.state) ? "" : " · nota: el estado publicado en storage está desfasado ('" + ((st2 && st2.state) || "nada") + "') — es solo informativo") +
+        " → si el vídeo sigue sin traducir, pulsa F5 en esa pestaña");
+  } else if (st2 && /^ready/.test(st2.state)) {
+    put("5) ✔ motor 'ready' según storage pero el puerto no respondió → recarga la extensión (↻) y relanza el diagnóstico");
   } else {
-    put("5) el motor no llegó a 'ready' — revisa las líneas 3/4 de arriba");
+    put("5) el motor no llegó a 'ready' — revisa las líneas 0/3/4 de arriba");
   }
 });
 
