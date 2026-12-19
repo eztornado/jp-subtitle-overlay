@@ -168,9 +168,18 @@ async function doTranslateBatch(msg, signal) {
     let batchError = null;
     try {
       switch ((msg.provider || "google").toLowerCase()) {
-        case "local":
-          trs = await localTranslate(fresh, !!msg.urgent, msg.target);
+        case "local": {
+          // localTranslate responde {ok, texts|error}: comprueba el
+          // contrato y propaga el error (nada de "" como traducción)
+          const resp = await localTranslate(fresh, !!msg.urgent, msg.target);
+          if (!resp || !resp.ok || !Array.isArray(resp.texts)) {
+            throw new Error(
+              (resp && resp.error) || "motor local sin respuesta"
+            );
+          }
+          trs = resp.texts;
           break;
+        }
         case "deepl":
           trs = await deepLTexts(fresh, msg.target || "es", msg.deeplKey, signal);
           break;
@@ -303,26 +312,48 @@ async function ensureOffscreen() {
 
 function localTranslate(texts, urgent, target) {
   return new Promise(async (resolve) => {
+    let settled = false;
+    let onMsg = null;
+    let timer = 0;
+    const done = (v) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(v);
+    };
     try {
       await ensureOffscreen();
       if (!localPort) {
         localPort = chrome.runtime.connect({ name: "jpo-local" });
         localPort.onDisconnect.addListener(() => {
           localPort = null;
+          done({ ok: false, error: "motor local desconectado" });
         });
       }
       const port = localPort;
       const id = ++localSeq;
-      const onMsg = (resp) => {
+      // timeout duro: un offscreen mudo nunca cuelga la promesa
+      // (y el listener se libera siempre, sin fugas en el port)
+      timer = setTimeout(() => {
+        if (onMsg) port.onMessage.removeListener(onMsg);
+        done({ ok: false, error: "motor local sin respuesta (timeout 30 s)" });
+      }, 30000);
+      onMsg = (resp) => {
         if (resp && resp.id === id) {
           port.onMessage.removeListener(onMsg);
-          resolve(resp);
+          done(resp);
         }
       };
       port.onMessage.addListener(onMsg);
       port.postMessage({ id, texts, urgent, target });
     } catch (e) {
-      resolve({ ok: false, error: String(e?.message || e) });
+      // si postMessage lanzó (port muerto), libera también el listener
+      if (onMsg) {
+        try {
+          (localPort || port).onMessage.removeListener(onMsg);
+        } catch (e2) {}
+      }
+      done({ ok: false, error: String(e?.message || e) });
     }
   });
 }
@@ -341,14 +372,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             } catch (e) {}
             batchController = null;
           }
-          const texts = await doTranslateBatch({
-            texts: [msg.text],
-            target: msg.target,
-            provider: msg.provider,
-            deeplKey: msg.deeplKey,
-            libreUrl: msg.libreUrl,
-            libreKey: msg.libreKey,
-          });
+          const texts = await doTranslateBatch(
+            {
+              texts: [msg.text],
+              target: msg.target,
+              provider: msg.provider,
+              urgent: true,
+              deeplKey: msg.deeplKey,
+              libreUrl: msg.libreUrl,
+              libreKey: msg.libreKey,
+            },
+            // los proveedores de red también pueden colgarse
+            AbortSignal.timeout(25000)
+          );
           sendResponse({ ok: true, text: texts[0] || "" });
           break;
         }
