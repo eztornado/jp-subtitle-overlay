@@ -68,6 +68,19 @@ function setStatus(patch) {
   }
 }
 
+// traza del lado offscreen: viaja por el mismo puerto jpo-status y
+// el SW la persiste en jpo:sw-log (legible desde el diagnóstico)
+function offlog(s) {
+  const p = ensureStatusPort();
+  if (p) {
+    try {
+      p.postMessage({ log: s });
+    } catch (e) {
+      statusPort = null;
+    }
+  }
+}
+
 // opciones de generación anti-repetición / anti-atasco.
 // Coste acotado: con contexto menos beams y menos tokens (Kody: el
 // decoder multiplica ×4–8 con beams altos + bloques largos)
@@ -233,6 +246,7 @@ chrome.runtime.onConnect.addListener((port) => {
       } catch (e) {}
       return;
     }
+    offlog("job " + String((msg.texts || [])[0]).slice(0, 12) + " engine=" + msg.engine);
     // el modelo lo pide el SW en cada mensaje; arranque perezoso si
     // aún no hay ninguno cargado ('nllb-gpu' = NLLB intentando WebGPU)
     const wanted =
@@ -267,6 +281,7 @@ function requestEngine(kind) {
   ja2en = null;
   en2es = null;
   loadedKind = null;
+  offlog("requestEngine " + kind);
   setStatus({ state: "starting", error: null });
   initChain = initChain.then(() => init()).catch(() => {});
 }
@@ -293,6 +308,7 @@ async function init() {
     // automático a WASM si el pipeline falla); opus usa WebGPU si hay.
     deviceType =
       engineKind === "nllb" ? await detectNllbDevice() : await detectDevice();
+    offlog("init: device=" + deviceType + " kind=" + engineKind);
     setStatus({ state: "loading", device: deviceType, error: null });
     console.debug("[JPO offscreen] dispositivo:", deviceType, "· motor:", engineKind);
 
@@ -354,8 +370,10 @@ async function init() {
       }
     }
     loadedKind = engineKind;
+    offlog("init: LISTO (" + engineKind + " " + deviceType + ")");
     console.debug("[JPO offscreen] motor listo");
   } catch (e) {
+    offlog("init: ERROR " + String(e?.message || e).slice(0, 100));
     setStatus({ state: "error", error: String(e?.message || e) });
     console.debug("[JPO offscreen] error de carga:", e);
   }

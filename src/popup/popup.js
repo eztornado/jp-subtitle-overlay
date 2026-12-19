@@ -304,6 +304,13 @@ $("diag").addEventListener("click", async () => {
   } else {
     put("5) el motor no llegó a 'ready' — revisa las líneas 0/3/4 de arriba");
   }
+
+  // 6) traza de los dos lados (SW y offscreen)
+  const lg = (await chrome.storage.local.get("jpo:sw-log"))["jpo:sw-log"];
+  if (lg && lg.length) {
+    put("6) traza (últimas 10 líneas):");
+    lg.slice(-10).forEach((l) => put("   " + l));
+  }
 });
 
 $("clear").addEventListener("click", async () => {

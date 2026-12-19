@@ -407,14 +407,23 @@ async function ensureOffscreen() {
 }
 
 function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
+  swlog("job " + String(texts[0]).slice(0, 12) + " engine=" + engine + " t=" + (timeoutMs || 45000));
   return new Promise(async (resolve) => {
     let settled = false;
     let onMsg = null;
     let timer = 0;
+    // keepAlive: los timers NO mantienen vivo al SW de MV3 y puede
+    // morir a mitad del job — causa raíz del '…' eterno del vídeo
+    const keepAlive = setInterval(
+      () => chrome.runtime.getPlatformInfo(() => {}),
+      20000
+    );
     const done = (v) => {
       if (settled) return;
       settled = true;
+      clearInterval(keepAlive);
       if (timer) clearTimeout(timer);
+      swlog(v && v.ok ? "resp OK" : "resp ✖ " + String(v && v.error).slice(0, 80));
       resolve(v);
     };
     // el armado del offscreen también puede colgarse: margen total
