@@ -447,7 +447,7 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
     try {
       const got = await chrome.storage.local.get("jpo:local-status");
       const st = got["jpo:local-status"];
-      if (st && !/^ready/.test(st.state)) tmo = Math.max(tmo, 180000);
+      if (st && !/^ready/.test(st.state)) tmo = Math.max(tmo, 330000);
     } catch (e) {}
     timer = setTimeout(async () => {
       let detail = "";
