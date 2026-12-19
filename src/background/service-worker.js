@@ -351,11 +351,30 @@ function localTranslate(texts, urgent, target, ctx) {
       const port = localPort;
       const id = ++localSeq;
       // timeout duro: un offscreen mudo nunca cuelga la promesa
-      // (y el listener se libera siempre, sin fugas en el port)
-      timer = setTimeout(() => {
+      // (y el listener se libera siempre, sin fugas en el port).
+      // 45 s: margen para carga de modelos desde disco.
+      // El mensaje incluye el estado real del motor (storage) para
+      // distinguir "cargando X%" de un fallo real.
+      timer = setTimeout(async () => {
         if (onMsg) port.onMessage.removeListener(onMsg);
-        done({ ok: false, error: "motor local sin respuesta (timeout 30 s)" });
-      }, 30000);
+        let detail = "";
+        try {
+          const got = await chrome.storage.local.get("jpo:local-status");
+          const st = got["jpo:local-status"];
+          if (st && st.state) {
+            detail =
+              " — motor: " +
+              st.state +
+              (st.pct ? " " + st.pct + "%" : "") +
+              (st.file ? " · " + String(st.file).split("/").pop() : "") +
+              (st.error ? " (" + st.error + ")" : "");
+          }
+        } catch (e) {}
+        done({
+          ok: false,
+          error: "motor local sin respuesta (timeout 45 s)" + detail,
+        });
+      }, 45000);
       onMsg = (resp) => {
         if (resp && resp.id === id) {
           port.onMessage.removeListener(onMsg);
