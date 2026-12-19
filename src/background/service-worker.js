@@ -346,9 +346,8 @@ async function createOffscreenDoc() {
   );
 }
 
-// sondeo de vida: un offscreen zombi (documento abierto con un module
-// muerto de una versión anterior) no contesta al ping → se destruye y
-// se crea uno nuevo. Sin esto, sobrevive a los ↻ y traga los jobs.
+// sondeo de vida: SOLO para diagnóstico (el diagnóstico lo usa para
+// decidir recreaciones). ensureOffscreen NO lo usa.
 function probeOffscreenAlive() {
   return new Promise((resolve) => {
     let port;
@@ -389,35 +388,12 @@ async function ensureOffscreen() {
     } catch (e) {
       JPOlog("offscreen.createDocument: " + (e?.message || e));
     }
-    return;
   }
-  // existe: ¿está vivo?
-  const alive = await probeOffscreenAlive();
-  if (!alive) {
-    // GUARDA: un documento recién creado (<20 s) aún arrancando puede
-    // no contestar al ping — no es zombi; darle tiempo
-    let recent = false;
-    try {
-      const got = await chrome.storage.local.get("jpo:lastCreate");
-      recent = Date.now() - (got["jpo:lastCreate"] || 0) < 20000;
-    } catch (e) {}
-    if (recent) {
-      JPOlog("offscreen sin pong pero recién creado — se le da tiempo");
-      return;
-    }
-    JPOlog("offscreen ZOMBI detectado — recreando");
-    try {
-      await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
-    } catch (e) {}
-    try {
-      await withTimeout(chrome.offscreen.closeDocument(), 5000);
-    } catch (e) {}
-    try {
-      await createOffscreenDoc();
-    } catch (e) {
-      JPOlog("offscreen recreación: " + (e?.message || e));
-    }
-  }
+  // SIN sondeo: un documento recién creado tarda en registrar listeners
+  // y el ping lo marcaba zombi → bucle de recreación que mataba cada
+  // carga de NLLB. La salud se verifica en el flujo real: si un job no
+  // responde, el timeout del content pide jpo:offscreen-recreate
+  // (con guarda anti-bucle de 20 s).
 }
 
 // traza persistente y estado del motor: legibles desde el
