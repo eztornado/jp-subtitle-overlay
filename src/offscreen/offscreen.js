@@ -23,6 +23,7 @@
 let engineState = "starting";
 let engineError = null;
 let engineKind = "opus"; // 'opus' | 'nllb'
+let gpuWanted = false; // NLLB intentará WebGPU solo si true (fusible: false)
 let deviceType = "wasm";
 
 let pipeline = null;
@@ -286,12 +287,19 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     offlog("job " + String((msg.texts || [])[0]).slice(0, 12) + " engine=" + msg.engine);
     // el modelo lo pide el SW en cada mensaje; arranque perezoso si
-    // aún no hay ninguno cargado ('nllb-gpu' = NLLB intentando WebGPU)
-    const wanted =
-      msg.engine === "nllb" || msg.engine === "nllb-gpu" ? "nllb" : "opus";
+    // aún no hay ninguno cargado ('nllb-gpu' = NLLB intentando WebGPU;
+    // 'nllb' = NLLB FORZADO A WASM — fusible tras cuelgues de GPU)
+    let wanted;
+    if (msg.engine === "nllb" || msg.engine === "nllb-gpu") {
+      wanted = "nllb";
+      gpuWanted = msg.engine === "nllb-gpu";
+    } else {
+      wanted = "opus";
+      gpuWanted = false;
+    }
     const switching = loadedKind !== null && wanted !== loadedKind;
     if (engineState === "idle" || switching) {
-      requestEngine(wanted);
+      requestEngine(wanted, gpuWanted);
     }
     jobs.push({
       texts: msg.texts || [],
@@ -312,8 +320,9 @@ chrome.runtime.onConnect.addListener((port) => {
 
 // ---- recarga serializada del motor ----
 let initChain = Promise.resolve();
-function requestEngine(kind) {
+function requestEngine(kind, gpu) {
   engineKind = kind;
+  gpuWanted = kind === "nllb" ? !!gpu : false;
   // libera el motor residente: solo UNA familia de modelos en memoria
   mainPipe = null;
   ja2en = null;
@@ -342,10 +351,15 @@ async function init() {
     );
 
     // MEMORIA: residencia exclusiva — requestEngine ya liberó la otra
-    // familia. NLLB intenta WebGPU si hay VRAM suficiente (con fallback
-    // automático a WASM si el pipeline falla); opus usa WebGPU si hay.
+    // familia. NLLB SOLO usa WebGPU si gpuWanted (casilla activa Y
+    // fusible sin saltar: tras 2 cuelgues el SW manda gpuWanted=false)
+    // y la VRAM es suficiente; si no, WASM (estable, 2,4 s/frase).
     deviceType =
-      engineKind === "nllb" ? await detectNllbDevice() : await detectDevice();
+      engineKind === "nllb"
+        ? gpuWanted
+          ? await detectNllbDevice()
+          : "wasm"
+        : await detectDevice();
     offlog("init: device=" + deviceType + " kind=" + engineKind);
     setStatus({ state: "loading", device: deviceType, error: null });
     console.debug("[JPO offscreen] dispositivo:", deviceType, "· motor:", engineKind);
