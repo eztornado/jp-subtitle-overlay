@@ -24,7 +24,12 @@ function fnv1a(str) {
 
 function cacheKey(msg) {
   return (
-    CACHE_PREFIX + (msg.provider || "google") + ":es:" + fnv1a(msg.text || "")
+    CACHE_PREFIX +
+    (msg.provider || "google") +
+    ":" +
+    (msg.target || "es") +
+    ":" +
+    fnv1a(msg.text || "")
   );
 }
 
@@ -148,7 +153,11 @@ async function doTranslateBatch(msg, signal) {
   const missingIdx = [];
 
   for (let i = 0; i < texts.length; i++) {
-    const cached = await cacheGet({ text: texts[i], provider: msg.provider });
+    const cached = await cacheGet({
+      text: texts[i],
+      provider: msg.provider,
+      target: msg.target,
+    });
     if (cached != null) results[i] = cached;
     else missingIdx.push(i);
   }
@@ -160,7 +169,7 @@ async function doTranslateBatch(msg, signal) {
     try {
       switch ((msg.provider || "google").toLowerCase()) {
         case "local":
-          trs = await localTranslate(fresh, !!msg.urgent);
+          trs = await localTranslate(fresh, !!msg.urgent, msg.target);
           break;
         case "deepl":
           trs = await deepLTexts(fresh, msg.target || "es", msg.deeplKey, signal);
@@ -184,9 +193,10 @@ async function doTranslateBatch(msg, signal) {
       const tr = (trs && trs[j]) || "";
       results[origIdx] = tr;
       if (tr) {
-        cacheSet({ text: texts[origIdx], provider: msg.provider }, tr).catch(
-          () => {}
-        );
+        cacheSet(
+          { text: texts[origIdx], provider: msg.provider, target: msg.target },
+          tr
+        ).catch(() => {});
       }
     });
     if (batchError) throw batchError;
@@ -291,7 +301,7 @@ async function ensureOffscreen() {
   }
 }
 
-function localTranslate(texts, urgent) {
+function localTranslate(texts, urgent, target) {
   return new Promise(async (resolve) => {
     try {
       await ensureOffscreen();
@@ -310,7 +320,7 @@ function localTranslate(texts, urgent) {
         }
       };
       port.onMessage.addListener(onMsg);
-      port.postMessage({ id, texts, urgent });
+      port.postMessage({ id, texts, urgent, target });
     } catch (e) {
       resolve({ ok: false, error: String(e?.message || e) });
     }

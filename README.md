@@ -29,7 +29,7 @@ YouTube y Netflix en cualquier navegador con motor Chromium
 | Tooltip por palabra | lectura, tipo de palabra, forma base y significado en español |
 | Furigana opcional | lectura en hiragana sobre los kanji (ruby) |
 | Contexto | 1–2 frases anteriores (azul) y la siguiente (gris), mismo tamaño, con traducción |
-| Traducción de la frase | **Local (WebGPU, dentro de la extensión)** · Google (sin key) · **DeepL** (key gratuita) · LibreTranslate, con caché |
+| Traducción de la frase | **Local (WebGPU, dentro de la extensión)** · Google (sin key) · **DeepL** (key gratuita) · LibreTranslate, con caché — **idioma configurable: español o inglés** |
 | Sincronía | calibración automática en Netflix + ajuste manual (±5 s); retención inteligente de frases |
 | YouTube | pista `timedtext` (json3) + URLs firmadas espiadas por `webRequest`; fallback a los CC del reproductor |
 | Netflix | pista **TTML completa** capturada desde `*.nflxvideo.net`; fallback al DOM de `player-timedtext` |
@@ -82,8 +82,10 @@ más reciente de [EDRDG](http://www.edrdg.org/) y recompila con
 
 - **Local (recomendado)** — el motor corre DENTRO de la extensión en un
   offscreen document: transformers.js + ONNX con opus-mt cuantizados
-  (ja→en→es). Usa **WebGPU** y cae a CPU/WASM si no hay. Sin red, sin
-  cuentas. La primera traducción tarda unos segundos (carga de modelos).
+  (ja→en y en→es; con destino inglés solo se ejecuta el primer modelo,
+  todavía más rápido). Usa **WebGPU** y cae a CPU/WASM si no hay. Sin
+  red, sin cuentas. La primera traducción tarda unos segundos (carga
+  de modelos).
 - **Google (gtx)** — sin API key. Endpoint no oficial.
 - **DeepL** — 500.000 caracteres/mes gratis ([regístrate aquí](https://www.deepl.com/pro-api)).
 - **LibreTranslate** — para tu propio servidor (ojo: ja→es va con pivote
