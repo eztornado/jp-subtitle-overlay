@@ -378,22 +378,25 @@ function probeOffscreenAlive() {
 async function ensureOffscreen() {
   let has = false;
   try {
-    has = await withTimeout(chrome.offscreen.hasDocument(), 10000);
+    has = await withTimeout(chrome.offscreen.hasDocument(), 5000);
   } catch (e) {
     JPOlog("offscreen.hasDocument: " + (e?.message || e));
   }
-  if (!has) {
-    try {
-      await createOffscreenDoc();
-    } catch (e) {
-      JPOlog("offscreen.createDocument: " + (e?.message || e));
-    }
+  if (has) return;
+  // CREACIÓN DEDUPLICADA: si hay una creación en vuelo, TODOS los
+  // llamadores esperan la misma promesa (sin dobles createDocument
+  // ni puertos conectados a documentos inexistentes)
+  if (!offscreenCreating) {
+    offscreenCreating = createOffscreenDoc()
+      .catch((e) => {
+        JPOlog("offscreen.createDocument: " + (e?.message || e));
+        throw e;
+      })
+      .finally(() => {
+        offscreenCreating = null;
+      });
   }
-  // SIN sondeo: un documento recién creado tarda en registrar listeners
-  // y el ping lo marcaba zombi → bucle de recreación que mataba cada
-  // carga de NLLB. La salud se verifica en el flujo real: si un job no
-  // responde, el timeout del content pide jpo:offscreen-recreate
-  // (con guarda anti-bucle de 20 s).
+  await offscreenCreating;
 }
 
 // traza persistente y estado del motor: legibles desde el
@@ -586,6 +589,7 @@ chrome.runtime.onConnect.addListener((port) => {
 // un job nllb-gpu está en vuelo, se marca en storage y los siguientes
 // jobs van por WASM (estable) — sin bucles de crash
 let nllbGpuInFlight = false;
+let offscreenCreating = null; // promesa de creación en vuelo (dedupe)
 
 async function markNllbGpuFailure(reason) {
   if (!nllbGpuInFlight) return;
@@ -621,14 +625,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             await withTimeout(chrome.offscreen.closeDocument(), 10000);
           } catch (e) {}
           try {
-            await withTimeout(
-              chrome.offscreen.createDocument({
-                url: "src/offscreen/offscreen.html",
-                reasons: ["BLOBS"],
-                justification: "recreación diagnóstica del motor local",
-              }),
-              15000
-            );
+            await ensureOffscreen();
             try {
               await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
             } catch (e) {}
@@ -639,10 +636,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
         case "jpo:ensure-offscreen": {
-          // petición corta del content: garantiza el offscreen y
-          // responde AL INSTANTE — los jobs van directos por puerto
+          // garantiza el offscreen ESPERANDO la creación (dedupe de
+          // llamadas concurrentes) antes de responder: el content
+          // conecta su relay cuando esto ya ha terminado
           try {
-            ensureOffscreen(); // sin await: el ping/curación sigue solo
+            await ensureOffscreen();
             sendResponse({ ok: true });
           } catch (e) {
             sendResponse({ ok: false, error: String(e?.message || e) });
