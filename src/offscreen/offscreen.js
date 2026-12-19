@@ -142,7 +142,7 @@ setStatus({ state: "starting", error: null });
 async function init() {
   try {
     setStatus({ state: "loading-import" });
-    const mod = await import("../vendor/transformers/transformers.min.js");
+    const mod = await import("../../vendor/transformers/transformers.min.js");
     pipeline = mod.pipeline;
     env = mod.env;
 
