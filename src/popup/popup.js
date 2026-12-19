@@ -207,6 +207,67 @@ $("test").addEventListener("click", async () => {
   }
 });
 
+// diagnóstico eslabón a eslabón: ajustes → offscreen → puerto → motor
+$("diag").addEventListener("click", async () => {
+  const out = $("diag");
+  out.hidden = false;
+  const lines = [];
+  const put = (s) => { lines.push(s); out.textContent = lines.join("\n"); };
+
+  // 1) ajustes
+  const got = await chrome.storage.local.get(["jpo:settings", "jpo:local-status", "jpo:nllbGpuFailed"]);
+  const s = got["jpo:settings"] || {};
+  put("1) ajustes: provider=" + (s.provider || "(default google)") +
+      " · modelo=" + (s.localModel || "(default opus)") +
+      " · idioma=" + (s.targetLang || "es") +
+      " · nllbGpu=" + (s.nllbGpu !== false));
+
+  // 2) offscreen document
+  let hasOff = "?";
+  try { hasOff = String(await chrome.offscreen.hasDocument()); } catch (e) { hasOff = "ERR " + e.message; }
+  put("2) offscreen document: " + hasOff);
+
+  // 3) estado publicado por el motor
+  const st = got["jpo:local-status"];
+  put("3) estado motor: " + (st ? st.state + (st.engine ? " (" + st.engine + ")" : "") + (st.pct ? " " + st.pct + "%" : "") + (st.error ? " ⚠ " + st.error : "") : "NUNHA publicó nada — el offscreen no llegó a arrancar"));
+  if (got["jpo:nllbGpuFailed"]) put("   ⚠ NLLB-GPU falló antes → ahora WASM (marca la casilla para reintentar GPU)");
+
+  // 4) puerto directo popup → offscreen (salta el service worker)
+  put("4) probando puerto directo al motor (≈30 s la 1ª vez)…");
+  const t0 = Date.now();
+  try {
+    const port = chrome.runtime.connect({ name: "jpo-local" });
+    const resp = await new Promise((resolve) => {
+      const id = "diag-" + Date.now();
+      const onMsg = (m) => {
+        if (m && m.id === id) { port.onMessage.removeListener(onMsg); resolve(m); }
+      };
+      port.onMessage.addListener(onMsg);
+      port.postMessage({
+        id, texts: ["今日 は 良い 天気 ですね。"],
+        target: s.targetLang || "es",
+        engine: (s.localModel || "opus") === "nllb" && s.nllbGpu !== false && !got["jpo:nllbGpuFailed"] ? "nllb-gpu" : (s.localModel || "opus"),
+        urgent: true,
+      });
+      setTimeout(() => { port.onMessage.removeListener(onMsg); resolve({ ok: false, error: "sin respuesta en 30 s" }); }, 30000);
+    });
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    if (resp.ok) put("4) ✔ motor respondió en " + secs + " s → " + (resp.texts && resp.texts[0]));
+    else put("4) ✖ motor: " + (resp.error || "sin respuesta"));
+    try { port.disconnect(); } catch (e) {}
+  } catch (e) {
+    put("4) ✖ puerto: " + (e?.message || e));
+  }
+
+  // 5) conclusión
+  const st2 = (await chrome.storage.local.get("jpo:local-status"))["jpo:local-status"];
+  if (st2 && /^ready/.test(st2.state)) {
+    put("5) ✔ motor listo — si el vídeo sigue sin traducir, pulsa F5 en la pestaña del vídeo (el content script puede quedar huérfano tras recargar la extensión)");
+  } else {
+    put("5) el motor no llegó a 'ready' — revisa las líneas 3/4 de arriba");
+  }
+});
+
 $("clear").addEventListener("click", async () => {
   const resp = await chrome.runtime.sendMessage({ type: "jpo:cache-clear" });
   $("clear-result").textContent =
