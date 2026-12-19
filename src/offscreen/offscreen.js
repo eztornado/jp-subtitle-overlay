@@ -274,20 +274,12 @@ async function runJobs() {
   running = false;
 }
 
-// ---- el puerto se registra PRIMERO: garantiza respuesta siempre ----
-chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== "jpo-local") return;
-  port.onMessage.addListener((msg) => {
-    // sondeo de vida del SW: responde sin crear job
-    if (msg.ping) {
-      try {
-        port.postMessage({ id: msg.id, pong: true });
-      } catch (e) {}
-      return;
-    }
+// ---- jobs vía sendMessage (PATRÓN OFICIAL para offscreen: los
+// runtime.connect desde el SW NO disparan onConnect aquí) ----
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg && msg.type === "jpo-local-job") {
     offlog("job " + String((msg.texts || [])[0]).slice(0, 12) + " engine=" + msg.engine);
-    // el modelo lo pide el SW en cada mensaje; arranque perezoso si
-    // aún no hay ninguno cargado ('nllb-gpu' = NLLB intentando WebGPU;
+    // arranque perezoso ('nllb-gpu' = NLLB intentando WebGPU;
     // 'nllb' = NLLB FORZADO A WASM — fusible tras cuelgues de GPU)
     let wanted;
     if (msg.engine === "nllb" || msg.engine === "nllb-gpu") {
@@ -310,12 +302,13 @@ chrome.runtime.onConnect.addListener((port) => {
         : null,
       res: (resp) => {
         try {
-          port.postMessage({ id: msg.id, ...resp });
+          sendResponse({ id: msg.id, ...resp });
         } catch (e) {}
       },
     });
     runJobs();
-  });
+    return true; // respuesta asíncrona
+  }
 });
 
 // ---- recarga serializada del motor ----

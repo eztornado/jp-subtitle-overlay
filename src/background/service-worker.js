@@ -322,7 +322,6 @@ chrome.webRequest.onHeadersReceived.addListener(
 );
 
 // ---------- motor local (offscreen document con WebGPU/WASM) ----------
-let localPort = null;
 let localSeq = 0;
 
 function withTimeout(p, ms) {
@@ -427,7 +426,6 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
   swlog("job " + String(texts[0]).slice(0, 12) + " engine=" + engine + " t=" + (timeoutMs || 45000));
   return new Promise(async (resolve) => {
     let settled = false;
-    let onMsg = null;
     let timer = 0;
     // keepAlive: los timers NO mantienen vivo al SW de MV3 y puede
     // morir a mitad del job — causa raíz del '…' eterno del vídeo
@@ -443,73 +441,54 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
       swlog(v && v.ok ? "resp OK" : "resp ✖ " + String(v && v.error).slice(0, 80));
       resolve(v);
     };
-    // el armado del offscreen también puede colgarse: margen total
-    // antes del timeout duro del job
+    // timeout dinámico: si el motor aún no está 'ready', el primer
+    // job espera la carga completa (hasta 3 min); ya caliente, 90 s
+    let tmo = timeoutMs || 45000;
     try {
-      await ensureOffscreen();
-      if (!localPort) {
-        localPort = chrome.runtime.connect({ name: "jpo-local" });
-        localPort.onDisconnect.addListener(() => {
-          localPort = null;
-          markNllbGpuFailure("offscreen desconectado");
-          done({ ok: false, error: "motor local desconectado" });
-        });
-      }
-      const port = localPort;
-      const id = ++localSeq;
-      // timeout dinámico: si el motor aún no está 'ready', el primer
-      // job espera la carga completa (hasta 3 min); ya caliente, 90 s
-      let tmo = timeoutMs || 45000;
+      const got = await chrome.storage.local.get("jpo:local-status");
+      const st = got["jpo:local-status"];
+      if (st && !/^ready/.test(st.state)) tmo = Math.max(tmo, 180000);
+    } catch (e) {}
+    timer = setTimeout(async () => {
+      let detail = "";
       try {
-        const got = await chrome.storage.local.get("jpo:local-status");
-        const st = got["jpo:local-status"];
-        if (st && !/^ready/.test(st.state)) tmo = Math.max(tmo, 180000);
-      } catch (e) {}
-      timer = setTimeout(async () => {
-        if (onMsg) port.onMessage.removeListener(onMsg);
-        let detail = "";
-        try {
-          const got2 = await chrome.storage.local.get("jpo:local-status");
-          const st = got2["jpo:local-status"];
-          if (st && st.state) {
-            detail =
-              " — motor: " +
-              st.state +
-              (st.pct ? " " + st.pct + "%" : "") +
-              (st.file ? " · " + String(st.file).split("/").pop() : "") +
-              (st.error ? " (" + st.error + ")" : "");
-          }
-        } catch (e) {}
-        done({
-          ok: false,
-          error:
-            "motor local sin respuesta (timeout " +
-            Math.round(tmo / 1000) +
-            " s)" + detail,
-        });
-      }, tmo);
-      onMsg = (resp) => {
-        if (resp && resp.id === id) {
-          port.onMessage.removeListener(onMsg);
-          done(resp);
+        const got2 = await chrome.storage.local.get("jpo:local-status");
+        const st = got2["jpo:local-status"];
+        if (st && st.state) {
+          detail =
+            " — motor: " +
+            st.state +
+            (st.pct ? " " + st.pct + "%" : "") +
+            (st.file ? " · " + String(st.file).split("/").pop() : "") +
+            (st.error ? " (" + st.error + ")" : "");
         }
-      };
-      port.onMessage.addListener(onMsg);
-      port.postMessage({
-        id,
-        texts,
-        urgent,
-        target,
-        ctx,
-        engine,
+      } catch (e) {}
+      done({
+        ok: false,
+        error:
+          "motor local sin respuesta (timeout " +
+          Math.round(tmo / 1000) +
+          " s)" + detail,
       });
+    }, tmo);
+    try {
+      // sendMessage hacia el offscreen: los runtime.connect desde el
+      // SW NO disparan onConnect allí (quirk de Chromium documentado)
+      await ensureOffscreen();
+      const resp = await withTimeout(
+        chrome.runtime.sendMessage({
+          type: "jpo-local-job",
+          texts,
+          target,
+          engine,
+          ctx,
+          urgent,
+        }),
+        tmo
+      );
+      if (!resp) done({ ok: false, error: "motor local sin respuesta" });
+      else done(resp);
     } catch (e) {
-      // si postMessage lanzó (port muerto), libera también el listener
-      if (onMsg) {
-        try {
-          (localPort || port).onMessage.removeListener(onMsg);
-        } catch (e2) {}
-      }
       done({ ok: false, error: String(e?.message || e) });
     }
   });
