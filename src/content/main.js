@@ -385,7 +385,9 @@
 
     const [tokens, es] = await Promise.all([
       JPO.tokenizer.tokenize(text).catch(() => null),
-      settings.showEs ? JPO.translator.translate(text) : "",
+      settings.showEs
+        ? JPO.translator.translate(text, getContextFor())
+        : "",
     ]);
 
     entry.tokens = tokens || [];
@@ -430,6 +432,17 @@
     if (texts.length) JPO.translator.warm(texts);
   }
 
+  // frases previas para dar contexto al motor local (lo asigna el
+  // provider activo; devuelve hasta 2 frases anteriores a la actual)
+  function getContextFor() {
+    try {
+      const ctx = JPO.ui.getContext && JPO.ui.getContext();
+      return Array.isArray(ctx) ? ctx.slice(-2).filter(Boolean) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
   // ---------- API para los proveedores ----------
   JPO.ui = {
     renderCue,
@@ -440,6 +453,7 @@
     ensureOverlay,
     setNativeSubsHidden,
     prefetch,
+    getContext: null,
   };
 
   // ---------- arranque ----------

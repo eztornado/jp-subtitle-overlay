@@ -92,6 +92,15 @@ for f in json.load(sys.stdin)['siblings']:
 fetch_model "Xenova/opus-mt-ja-en"
 fetch_model "Xenova/opus-mt-en-es"
 
+# NLLB-600M (opcional): mejor calidad, ja→es directo. También se puede
+# activar desde el popup sin ejecutar esto — se descargará solo con
+# barra de progreso la primera vez.
+if [ "${1:-}" = "--nllb" ] || [ "${1:-}" = "--all" ]; then
+  fetch_model "Xenova/nllb-200-distilled-600M"
+else
+  echo "· NLLB-600M omitido (opcional: ./setup.sh --nllb)"
+fi
+
 echo
 echo "✔ Listo. Carga la carpeta como extensión desempaquetada:"
 echo "   chrome://extensions → Modo de desarrollador → Cargar descomprimida → selecciona esta carpeta"

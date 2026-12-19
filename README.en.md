@@ -29,7 +29,7 @@ Vivaldi, Helium…).
 | Per-word tooltip | reading, part of speech, dictionary form and Spanish meaning |
 | Optional furigana | hiragana reading above kanji (ruby) |
 | Context | 1–2 previous sentences (blue) and the next one (grey), same size, with translation |
-| Sentence translation | **Local (WebGPU, inside the extension)** · Google (no key) · **DeepL** (free key) · LibreTranslate, all cached — **configurable target language: Spanish or English** |
+| Sentence translation | **Local (WebGPU, inside the extension)** · Google (no key) · **DeepL** (free key) · LibreTranslate, all cached — **configurable target language: Spanish or English**, **model choice: compact opus-mt or quality NLLB-600M** |
 | Sync | automatic calibration on Netflix + manual offset (±5 s); smart phrase retention |
 | YouTube | `timedtext` track (json3) + signed URLs spotted via `webRequest`; falls back to player CC |
 | Netflix | full **TTML track** captured from `*.nflxvideo.net`; falls back to the `player-timedtext` DOM |
@@ -81,10 +81,19 @@ from [EDRDG](http://www.edrdg.org/) and recompile with
 ### Translation providers
 
 - **Local (recommended)** — the engine runs INSIDE the extension in an
-  offscreen document: transformers.js + ONNX with quantized opus-mt models
-  (ja→en and en→es; with English as target only the first model runs,
-  even faster). Uses **WebGPU**, falls back to CPU/WASM. No network, no
-  accounts. The first translation takes a few seconds (model loading).
+  offscreen document: transformers.js + ONNX. Two engines to choose
+  from in the popup («Modelo local» → local model):
+  - **Compact · opus-mt** (~230 MB): ja→en + en→es pivot, fast
+  - **Quality · NLLB-600M** (~600 MB): **direct ja→es and ja→en**, no
+    pivot — better fidelity. Optional pre-download: `./setup.sh --nllb`
+    (otherwise it downloads on first selection)
+
+  Generation uses **beam search** (WebGPU), **repetition penalty** and
+  no-repeat n-grams — no loops or stuck sentences. The visible sentence
+  is translated with the **2 previous sentences as context** (NLLB
+  only) to resolve pronouns and Japanese ellipsis. Uses **WebGPU**,
+  falls back to CPU/WASM. No network, no accounts. The first
+  translation takes a few seconds (model loading).
 - **Google (gtx)** — no API key. Unofficial endpoint.
 - **DeepL** — 500,000 characters/month for free ([sign up here](https://www.deepl.com/pro-api)).
 - **LibreTranslate** — for your own server (note: ja→es is pivoted and

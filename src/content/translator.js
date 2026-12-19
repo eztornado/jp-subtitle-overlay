@@ -26,10 +26,11 @@
     };
   }
 
-  async function askSW(text) {
+  async function askSW(text, ctx) {
     const resp = await chrome.runtime.sendMessage({
       type: "jpo:translate",
       text,
+      ctx: Array.isArray(ctx) ? ctx.slice(-2) : undefined,
       ...msgFields(),
     });
     if (resp && resp.ok) return resp.text || "";
@@ -88,15 +89,17 @@
   }
 
   JPO.translator = {
-    /** Urgente: para la frase que se está mostrando AHORA. */
-    async translate(text) {
+    /** Urgente: para la frase que se está mostrando AHORA.
+     *  ctx: hasta 2 frases previas — el motor local las usa como
+     *  contexto para desambiguar la traducción. */
+    async translate(text, ctx) {
       if (!text) return "";
       const fields = msgFields();
       const hit = mem.get(text);
       if (hit && hit.lang === fields.target) return hit.tr;
       urgentBusy = true;
       try {
-        const out = await askSW(text);
+        const out = await askSW(text, ctx);
         if (out) {
           mem.set(text, { lang: fields.target, tr: out });
           pending.delete(text); // ya resuelta, no la re-pida la batch
