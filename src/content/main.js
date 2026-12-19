@@ -90,6 +90,8 @@
         cache.clear();
         historyList.length = 0;
         renderHistory();
+        nextSig = ""; // invalida la firma del adelanto
+        renderNext(); // repinta sin traducción hasta que llegue la nueva
         currentKey = null;
         applySettings();
         if (settings.enabled && wasKey) renderCue(wasKey);
