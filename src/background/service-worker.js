@@ -168,9 +168,18 @@ async function doTranslateBatch(msg, signal) {
     let batchError = null;
     try {
       switch ((msg.provider || "google").toLowerCase()) {
-        case "local":
-          trs = await localTranslate(fresh, !!msg.urgent, msg.target);
+        case "local": {
+          // localTranslate responde {ok, texts|error}: comprueba el
+          // contrato y propaga el error (nada de "" como traducción)
+          const resp = await localTranslate(fresh, !!msg.urgent, msg.target);
+          if (!resp || !resp.ok || !Array.isArray(resp.texts)) {
+            throw new Error(
+              (resp && resp.error) || "motor local sin respuesta"
+            );
+          }
+          trs = resp.texts;
           break;
+        }
         case "deepl":
           trs = await deepLTexts(fresh, msg.target || "es", msg.deeplKey, signal);
           break;
@@ -338,6 +347,12 @@ function localTranslate(texts, urgent, target) {
       port.onMessage.addListener(onMsg);
       port.postMessage({ id, texts, urgent, target });
     } catch (e) {
+      // si postMessage lanzó (port muerto), libera también el listener
+      if (onMsg) {
+        try {
+          (localPort || port).onMessage.removeListener(onMsg);
+        } catch (e2) {}
+      }
       done({ ok: false, error: String(e?.message || e) });
     }
   });
