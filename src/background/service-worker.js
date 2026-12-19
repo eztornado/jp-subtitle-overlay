@@ -184,7 +184,8 @@ async function doTranslateBatch(msg, signal) {
             !!msg.urgent,
             msg.target,
             Array.isArray(msg.ctx) ? msg.ctx.slice(-2) : null,
-            msg.patient ? 180000 : 45000
+            msg.patient ? 180000 : 45000,
+            msg.localModel || "opus"
           );
           if (!resp || !resp.ok || !Array.isArray(resp.texts)) {
             throw new Error(
@@ -358,7 +359,7 @@ async function ensureOffscreen() {
   }
 }
 
-function localTranslate(texts, urgent, target, ctx, timeoutMs) {
+function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
   return new Promise(async (resolve) => {
     let settled = false;
     let onMsg = null;
@@ -417,7 +418,14 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs) {
         }
       };
       port.onMessage.addListener(onMsg);
-      port.postMessage({ id, texts, urgent, target, ctx });
+      port.postMessage({
+        id,
+        texts,
+        urgent,
+        target,
+        ctx,
+        engine: engineName,
+      });
     } catch (e) {
       // si postMessage lanzó (port muerto), libera también el listener
       if (onMsg) {
@@ -469,6 +477,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: true, texts });
           } finally {
             batchController = null;
+          }
+          break;
+        }
+        case "jpo:local-status": {
+          // el offscreen no tiene chrome.storage: nos envía su estado
+          // y lo persistimos para el popup
+          try {
+            const got = await chrome.storage.local.get("jpo:local-status");
+            const cur = got["jpo:local-status"] || {};
+            await chrome.storage.local.set({
+              "jpo:local-status": {
+                ...cur,
+                ...(msg.patch || {}),
+                ts: Date.now(),
+              },
+            });
+            sendResponse({ ok: true });
+          } catch (e) {
+            sendResponse({ ok: false, error: String(e?.message || e) });
           }
           break;
         }

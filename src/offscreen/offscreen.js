@@ -2,46 +2,26 @@
    JP Overlay — motor de traducción LOCAL (offscreen document)
    Corre transformers.js + ONNX dentro de la propia extensión.
 
-   Dos motores seleccionables (ajuste «Modelo local»):
+   IMPORTANTE (API surface de offscreen documents):
+     · chrome.storage NO existe aquí → el estado se publica vía
+       chrome.runtime.sendMessage y el service worker lo persiste.
+     · El modelo local ('opus'|'nllb') lo pasa el SW en cada
+       mensaje/port; si cambia, el motor se recarga en caliente.
+
+   Dos motores:
      · opus  — pivote ja→en + en→es (opus-mt q8, ~230 MB, rápido)
      · nllb  — NLLB-200-distilled-600M q8 (~600 MB): ja→es y ja→en
                DIRECTOS, mejor calidad
 
-   Calidad de generación (anti-repetición / anti-atasco):
-     · beam search (4 en WebGPU), repetition_penalty y
-       no_repeat_ngram_size
+   Calidad de generación: beam search (WebGPU), repetition_penalty
+   y no_repeat_ngram_size — sin repeticiones ni atascos.
 
-   Contexto: la petición urgente puede llevar las frases previas
-   (job.ctx) — se concatenan al input y se extrae la última oración
-   de la salida (solo NLLB, que tolera multi-frase).
-
-   Robustez (PR #3): puerto registrado antes de cargar nada,
-   errores publicados en jpo:local-status, estados loading
-   retienen las urgentes en cola.
+   Contexto: la petición urgente puede llevar frases previas (ctx);
+   con NLLB se traduce el bloque y se extrae la última oración.
    ============================================================ */
-
-const STORE = "jpo:local-status";
 
 let engineState = "starting";
 let engineError = null;
-let statusChain = Promise.resolve();
-
-function setStatus(patch) {
-  // memoria síncrona (la usan los jobs): nunca queda desfasada
-  if (patch.state) engineState = patch.state;
-  if ("error" in patch) engineError = patch.error ?? null;
-  // storage serializado: conserva el orden entre escrituras
-  statusChain = statusChain
-    .then(() => chrome.storage.local.get(STORE))
-    .then((o) => {
-      const cur = o[STORE] || {};
-      return chrome.storage.local.set({
-        [STORE]: { ...cur, ...patch, ts: Date.now() },
-      });
-    })
-    .catch(() => {});
-}
-
 let engineKind = "opus"; // 'opus' | 'nllb'
 let deviceType = "wasm";
 
@@ -57,6 +37,18 @@ let running = false;
 const NLLB_MODEL = "Xenova/nllb-200-distilled-600M";
 const NLLB_SRC = "jpn_Jpan";
 const NLLB_TGT = { es: "spa_Latn", en: "eng_Latn" };
+
+// publica el estado: memoria síncrona (la usan los jobs) + mensaje
+// al service worker, que es quien persiste en chrome.storage
+function setStatus(patch) {
+  if (patch.state) engineState = patch.state;
+  if ("error" in patch) engineError = patch.error ?? null;
+  try {
+    chrome.runtime
+      .sendMessage({ type: "jpo:local-status", patch: { ...patch, engine: engineKind } })
+      .catch(() => {});
+  } catch (e) {}
+}
 
 // opciones de generación anti-repetición / anti-atasco
 function genOpts(kind, ctxLen) {
@@ -120,10 +112,7 @@ async function translateTexts(texts, target, ctx) {
   // opus: pivote ja→en (+ en→es)
   const mid = await ja2en(texts, genOpts("opus", 0));
   if ((target || "es") === "en") return mid.map(pick);
-  const out = await en2es(
-    mid.map(pick),
-    genOpts("opus", 0)
-  );
+  const out = await en2es(mid.map(pick), genOpts("opus", 0));
   return out.map(pick);
 }
 
@@ -136,9 +125,8 @@ async function runJobs() {
     const job = jobs.shift();
 
     // mientras el motor carga, la petición urgente (frase visible o
-    // «Probar traducción») ESPERA en cola — init() relanza runJobs()
-    // al terminar. La precarga falla sin más: el translator la
-    // re-encola. El SW corta con su timeout de 30 s si tarda demasiado.
+    // «Probar traducción») ESPERA en cola — el final de init() relanza
+    // runJobs(). La precarga falla sin más: el translator la re-encola.
     if (
       engineState === "starting" ||
       engineState === "loading-import" ||
@@ -178,6 +166,12 @@ async function runJobs() {
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "jpo-local") return;
   port.onMessage.addListener((msg) => {
+    // cambio de modelo en caliente (lo comunica el SW con cada job)
+    const wanted = msg.engine === "nllb" ? "nllb" : "opus";
+    if (wanted !== engineKind && engineState !== "starting" &&
+        engineState !== "loading-import" && engineState !== "loading") {
+      requestEngine(wanted);
+    }
     jobs.push({
       texts: msg.texts || [],
       target: msg.target || "es",
@@ -193,30 +187,16 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-// recarga serializada: una sola init() a la vez y la última
-// selección gana (cada init() relee el ajuste vigente en storage)
+// ---- recarga serializada del motor ----
 let initChain = Promise.resolve();
-function scheduleInit() {
-  initChain = initChain
-    .then(() => init())
-    .catch(() => {});
-}
-
-// recarga del motor al cambiar «Modelo local» en el popup
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !changes["jpo:settings"]) return;
-  const ns = changes["jpo:settings"].newValue || {};
-  const kind = ns.localModel === "nllb" ? "nllb" : "opus";
-  if (kind === engineKind) return;
+function requestEngine(kind) {
+  engineKind = kind;
   mainPipe = null;
   ja2en = null;
   en2es = null;
-  setStatus({ state: "starting", error: null, engine: kind });
-  scheduleInit();
-});
-
-setStatus({ state: "starting", error: null });
-scheduleInit();
+  setStatus({ state: "starting", error: null });
+  initChain = initChain.then(() => init()).catch(() => {});
+}
 
 // ---- carga del motor (dinámica, con diagnóstico) ----
 async function init() {
@@ -236,12 +216,8 @@ async function init() {
       "vendor/transformers/"
     );
 
-    const got = await chrome.storage.local.get("jpo:settings");
-    engineKind =
-      (got["jpo:settings"] || {}).localModel === "nllb" ? "nllb" : "opus";
-
     deviceType = await detectDevice();
-    setStatus({ state: "loading", device: deviceType, engine: engineKind, error: null });
+    setStatus({ state: "loading", device: deviceType, error: null });
     console.debug("[JPO offscreen] dispositivo:", deviceType, "· motor:", engineKind);
 
     const opts = {
@@ -252,7 +228,6 @@ async function init() {
           setStatus({
             state: "loading",
             device: deviceType,
-            engine: engineKind,
             file: p.file || "",
             pct: Math.round((p.loaded / p.total) * 100),
           });
@@ -265,31 +240,18 @@ async function init() {
       mainPipe = await pipeline("translation", NLLB_MODEL, opts);
       ja2en = null;
       en2es = null;
-      setStatus({
-        state: "ready",
-        device: deviceType,
-        engine: "nllb",
-        error: null,
-        pct: 100,
-      });
+      setStatus({ state: "ready", device: deviceType, error: null, pct: 100 });
     } else {
       mainPipe = null;
       ja2en = await pipeline("translation", "Xenova/opus-mt-ja-en", opts);
       try {
         en2es = await pipeline("translation", "Xenova/opus-mt-en-es", opts);
-        setStatus({
-          state: "ready",
-          device: deviceType,
-          engine: "opus",
-          error: null,
-          pct: 100,
-        });
+        setStatus({ state: "ready", device: deviceType, error: null, pct: 100 });
       } catch (e) {
         // en→es opcional: la ruta a inglés sigue funcionando
         setStatus({
           state: "ready-en",
           device: deviceType,
-          engine: "opus",
           error: "en→es no cargó: " + String(e?.message || e),
         });
       }
@@ -302,3 +264,6 @@ async function init() {
   // el motor terminó (listo o roto): procesa las urgentes en espera
   runJobs();
 }
+
+setStatus({ state: "starting", error: null });
+initChain = initChain.then(() => init()).catch(() => {});
