@@ -320,3 +320,10 @@ $("clear").addEventListener("click", async () => {
 });
 
 load();
+try {
+  // badge de versión: confirma qué build tiene cargada el navegador.
+  // Si no coincide con el último commit de main, falta ↻ recargar.
+  $("ext-version").textContent =
+    "v" + chrome.runtime.getManifest().version + " · build " +
+    (chrome.runtime.getManifest().version_name || "—");
+} catch (e) {}

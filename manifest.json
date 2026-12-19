@@ -2,8 +2,13 @@
   "manifest_version": 3,
   "name": "JP Overlay — Aprende japonés con Netflix y YouTube",
   "description": "Superpone los subtítulos en japonés tokenizados con colores (sustantivos, verbos, adjetivos, partículas…) y la traducción en español debajo. Compatible con YouTube y Netflix.",
-  "version": "0.1.0",
-  "permissions": ["storage", "scripting", "webRequest", "offscreen"],
+  "version": "0.2.0",
+  "permissions": [
+    "storage",
+    "scripting",
+    "webRequest",
+    "offscreen"
+  ],
   "host_permissions": [
     "*://www.youtube.com/*",
     "https://www.netflix.com/*",
@@ -29,14 +34,21 @@
   },
   "content_scripts": [
     {
-      "matches": ["*://www.youtube.com/*"],
-      "js": ["src/content/youtube-page.js"],
+      "matches": [
+        "*://www.youtube.com/*"
+      ],
+      "js": [
+        "src/content/youtube-page.js"
+      ],
       "world": "MAIN",
       "run_at": "document_start",
       "all_frames": false
     },
     {
-      "matches": ["*://www.youtube.com/*", "https://www.netflix.com/*"],
+      "matches": [
+        "*://www.youtube.com/*",
+        "https://www.netflix.com/*"
+      ],
       "js": [
         "src/content/tokenizer.js",
         "src/content/translator.js",
@@ -45,7 +57,9 @@
         "src/content/netflix.js",
         "src/content/main.js"
       ],
-      "css": ["src/content/overlay.css"],
+      "css": [
+        "src/content/overlay.css"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }
@@ -57,7 +71,11 @@
         "vendor/kuromoji/dict/*",
         "vendor/dict/*"
       ],
-      "matches": ["*://www.youtube.com/*", "https://www.netflix.com/*"]
+      "matches": [
+        "*://www.youtube.com/*",
+        "https://www.netflix.com/*"
+      ]
     }
-  ]
+  ],
+  "version_name": "fixes-20251219-puerto-directo"
 }
