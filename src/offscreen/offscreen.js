@@ -59,8 +59,9 @@ function genOpts(kind, ctxLen) {
     no_repeat_ngram_size: 4,
   };
   if (kind === "nllb") {
-    // GPU: 2 beams (calidad sin disparar el KV cache); WASM: 1
-    base.num_beams = deviceType === "webgpu" ? 2 : 1;
+    // beams 1 SIEMPRE para NLLB: con 2, el pico de KV cache al
+    // traducir bloques con contexto mataba el proceso de GPU
+    base.num_beams = 1;
     base.max_new_tokens = ctxLen ? 128 : 96;
   } else {
     base.num_beams = deviceType === "webgpu" ? 2 : 1;
@@ -218,7 +219,9 @@ chrome.runtime.onConnect.addListener((port) => {
       texts: msg.texts || [],
       target: msg.target || "es",
       urgent: !!msg.urgent,
-      ctx: Array.isArray(msg.ctx) ? msg.ctx.slice(-2) : null,
+      ctx: Array.isArray(msg.ctx)
+        ? msg.ctx.slice(-2).map((s) => String(s).slice(0, 80))
+        : null,
       res: (resp) => {
         try {
           port.postMessage({ id: msg.id, ...resp });

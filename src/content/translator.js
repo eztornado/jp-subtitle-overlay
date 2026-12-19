@@ -21,6 +21,7 @@
       provider: s.provider || "google",
       target: s.targetLang || "es",
       localModel: s.localModel || "opus",
+      nllbGpu: s.nllbGpu !== false,
       deeplKey: s.deeplKey || "",
       libreUrl: s.libreUrl || "",
       libreKey: s.libreKey || "",

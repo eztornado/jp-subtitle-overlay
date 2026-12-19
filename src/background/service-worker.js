@@ -179,6 +179,14 @@ async function doTranslateBatch(msg, signal) {
           // contrato y propaga el error (nada de "" como traducción)
           // El test manual del popup es "patient": espera la carga
           // inicial completa del motor (hasta 3 min)
+          // NLLB-GPU: solo si el usuario lo tiene activo y no ha
+          // crasheado antes (jpo:nllbGpuFailed lo desactiva igual que
+          // desmarcar la casilla en el popup)
+          let engine = (msg.localModel || "opus") === "nllb" ? "nllb" : "opus";
+          if (engine === "nllb" && msg.nllbGpu !== false) {
+            const f = await chrome.storage.local.get("jpo:nllbGpuFailed");
+            if (!f["jpo:nllbGpuFailed"]) engine = "nllb-gpu";
+          }
           const resp = await localTranslate(
             fresh,
             !!msg.urgent,
@@ -187,7 +195,7 @@ async function doTranslateBatch(msg, signal) {
             // vídeo: 90 s — la primera carga de NLLB en GPU puede
             // tardar; el hold + historial absorben la espera
             msg.patient ? 180000 : 90000,
-            msg.localModel || "opus"
+            engine
           );
           if (!resp || !resp.ok || !Array.isArray(resp.texts)) {
             throw new Error(
@@ -380,6 +388,7 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
         localPort = chrome.runtime.connect({ name: "jpo-local" });
         localPort.onDisconnect.addListener(() => {
           localPort = null;
+          markNllbGpuFailure("offscreen desconectado");
           done({ ok: false, error: "motor local desconectado" });
         });
       }
@@ -441,6 +450,19 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
 }
 
 // ---------- mensajería ----------
+// auto-desactivación de NLLB-GPU: si el proceso de GPU muere mientras
+// un job nllb-gpu está en vuelo, se marca en storage y los siguientes
+// jobs van por WASM (estable) — sin bucles de crash
+let nllbGpuInFlight = false;
+
+async function markNllbGpuFailure(reason) {
+  if (!nllbGpuInFlight) return;
+  nllbGpuInFlight = false;
+  try {
+    await chrome.storage.local.set({ "jpo:nllbGpuFailed": true });
+    JPOlog("NLLB-GPU desactivado (" + reason + ") → WASM");
+  } catch (e) {}
+}
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {

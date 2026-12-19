@@ -5,6 +5,7 @@ const DEFAULTS = {
   provider: "google",
   targetLang: "es",
   localModel: "opus",
+  nllbGpu: true,
   deeplKey: "",
   libreUrl: "http://localhost:5000",
   libreKey: "",
@@ -33,6 +34,7 @@ async function load() {
   $("provider").value = settings.provider;
   $("targetLang").value = settings.targetLang || "es";
   $("localModel").value = settings.localModel || "opus";
+  $("nllbGpu").checked = settings.nllbGpu !== false;
   $("deeplKey").value = settings.deeplKey;
   $("libreUrl").value = settings.libreUrl;
   $("libreKey").value = settings.libreKey;
@@ -64,6 +66,8 @@ function updateProviderRows() {
   $("row-libre-key").hidden = p !== "libre";
   $("row-local").hidden = p !== "local";
   $("row-local-model").hidden = p !== "local";
+  const isNllb = $("localModel").value === "nllb";
+  $("row-nllb-gpu").hidden = p !== "local" || !isNllb;
 }
 
 // estado del motor local (lo publica el offscreen document)
@@ -111,6 +115,7 @@ async function save() {
     provider: $("provider").value,
     targetLang: $("targetLang").value || "es",
     localModel: $("localModel").value || "opus",
+    nllbGpu: $("nllbGpu").checked,
     deeplKey: $("deeplKey").value.trim(),
     libreUrl: $("libreUrl").value.trim(),
     libreKey: $("libreKey").value.trim(),
@@ -143,7 +148,7 @@ function debouncedSave() {
 }
 
 for (const id of [
-  "enabled", "provider", "targetLang", "localModel", "deeplKey", "libreUrl", "libreKey",
+  "enabled", "provider", "targetLang", "localModel", "nllbGpu", "deeplKey", "libreUrl", "libreKey",
   "fontSize", "bgOpacity", "youtubeBottom", "netflixBottom", "syncOffsetMs",
   "historyLines", "showNext",
   "colors", "furigana", "dictEs", "showEs", "hideNativeSubs",
@@ -152,6 +157,11 @@ for (const id of [
   el.addEventListener("change", async () => {
     await save();
     updateProviderRows();
+    // al tocar la casilla GPU se limpia el flag de fallos: vuelve a
+    // intentarlo en GPU la próxima vez
+    if (id === "nllbGpu") {
+      await chrome.storage.local.remove("jpo:nllbGpuFailed");
+    }
   });
   if (
     el instanceof HTMLInputElement &&
