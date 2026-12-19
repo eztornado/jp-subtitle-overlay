@@ -177,11 +177,14 @@ async function doTranslateBatch(msg, signal) {
         case "local": {
           // localTranslate responde {ok, texts|error}: comprueba el
           // contrato y propaga el error (nada de "" como traducción)
+          // El test manual del popup es "patient": espera la carga
+          // inicial completa del motor (hasta 3 min)
           const resp = await localTranslate(
             fresh,
             !!msg.urgent,
             msg.target,
-            Array.isArray(msg.ctx) ? msg.ctx.slice(-2) : null
+            Array.isArray(msg.ctx) ? msg.ctx.slice(-2) : null,
+            msg.patient ? 180000 : 45000
           );
           if (!resp || !resp.ok || !Array.isArray(resp.texts)) {
             throw new Error(
@@ -328,7 +331,7 @@ async function ensureOffscreen() {
   }
 }
 
-function localTranslate(texts, urgent, target, ctx) {
+function localTranslate(texts, urgent, target, ctx, timeoutMs) {
   return new Promise(async (resolve) => {
     let settled = false;
     let onMsg = null;
@@ -352,7 +355,7 @@ function localTranslate(texts, urgent, target, ctx) {
       const id = ++localSeq;
       // timeout duro: un offscreen mudo nunca cuelga la promesa
       // (y el listener se libera siempre, sin fugas en el port).
-      // 45 s: margen para carga de modelos desde disco.
+      // Default 45 s (frases de vídeo); el test del popup pasa 180 s.
       // El mensaje incluye el estado real del motor (storage) para
       // distinguir "cargando X%" de un fallo real.
       timer = setTimeout(async () => {
@@ -372,9 +375,12 @@ function localTranslate(texts, urgent, target, ctx) {
         } catch (e) {}
         done({
           ok: false,
-          error: "motor local sin respuesta (timeout 45 s)" + detail,
+          error:
+            "motor local sin respuesta (timeout " +
+            Math.round((timeoutMs || 45000) / 1000) +
+            " s)" + detail,
         });
-      }, 45000);
+      }, timeoutMs || 45000);
       onMsg = (resp) => {
         if (resp && resp.id === id) {
           port.onMessage.removeListener(onMsg);

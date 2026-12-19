@@ -185,6 +185,7 @@ $("test").addEventListener("click", async () => {
       text: "猫が寝転がって日向ぼっこをしている。",
       target: settings.targetLang || "es",
       localModel: settings.localModel || "opus",
+      patient: true, // espera la carga inicial del motor (hasta 3 min)
       provider: settings.provider,
       deeplKey: settings.deeplKey,
       libreUrl: settings.libreUrl,
