@@ -97,7 +97,9 @@
       try {
         await ensureOffscreenViaSW();
         if (!localPort) {
-          localPort = chrome.runtime.connect({ name: "jpo-local" });
+          // relé a través del SW: los content scripts no alcanzan el
+          // offscreen directamente (causa raíz del fallo en vídeo)
+          localPort = chrome.runtime.connect({ name: "jpo-local-relay" });
           localPort.onDisconnect.addListener(() => {
             localPort = null;
             done({ ok: false, error: "motor local desconectado" });

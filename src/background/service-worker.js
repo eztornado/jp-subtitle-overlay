@@ -538,6 +538,56 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
 
 // ---------- mensajería ----------
 chrome.runtime.onConnect.addListener((port) => {
+  // RELÉ: los content scripts NO pueden alcanzar el offscreen
+  // directamente — el SW puentea contenido ↔ offscreen y se mantiene
+  // vivo con latidos mientras haya un relay abierto
+  if (port.name === "jpo-local-relay") {
+    let off = null;
+    let offReady = false;
+    const queue = [];
+    const heartbeat = setInterval(
+      () => chrome.runtime.getPlatformInfo(() => {}),
+      20000
+    );
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      try { off && off.disconnect(); } catch (e) {}
+    };
+    port.onDisconnect.addListener(cleanup);
+    port.onMessage.addListener(async (msg) => {
+      // sondeo de vida del content: responder sin tocar el motor
+      if (msg.ping) {
+        try { port.postMessage({ id: msg.id, pong: true }); } catch (e) {}
+        return;
+      }
+      if (msg.ensure) {
+        try { await ensureOffscreen(); } catch (e) {}
+        try { port.postMessage({ id: msg.id, ensured: true }); } catch (e) {}
+        return;
+      }
+      if (!off) {
+        try {
+          await ensureOffscreen();
+          off = chrome.runtime.connect({ name: "jpo-local" });
+          off.onMessage.addListener((m) => {
+            try { port.postMessage(m); } catch (e) {}
+          });
+          off.onDisconnect.addListener(() => {
+            off = null;
+          });
+        } catch (e) {
+          try { port.postMessage({ id: msg.id, ok: false, error: String(e?.message || e) }); } catch (e2) {}
+          return;
+        }
+      }
+      try {
+        off.postMessage(msg);
+      } catch (e) {
+        try { port.postMessage({ id: msg.id, ok: false, error: "relié roto: " + String(e?.message || e) }); } catch (e2) {}
+      }
+    });
+    return;
+  }
   if (port.name === "jpo-status") {
     // el offscreen publica su estado por este puerto
     statusPort = port;
