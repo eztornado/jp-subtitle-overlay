@@ -334,38 +334,75 @@ function withTimeout(p, ms) {
   ]);
 }
 
+async function createOffscreenDoc() {
+  await withTimeout(
+    chrome.offscreen.createDocument({
+      url: "src/offscreen/offscreen.html",
+      reasons: ["BLOBS"],
+      justification:
+        "Motor de traducción local (transformers.js + WebGPU) para JP Overlay",
+    }),
+    15000
+  );
+}
+
+// sondeo de vida: un offscreen zombi (documento abierto con un module
+// muerto de una versión anterior) no contesta al ping → se destruye y
+// se crea uno nuevo. Sin esto, sobrevive a los ↻ y traga los jobs.
+function probeOffscreenAlive() {
+  return new Promise((resolve) => {
+    let port;
+    try {
+      port = chrome.runtime.connect({ name: "jpo-local" });
+    } catch (e) {
+      resolve(false);
+      return;
+    }
+    const id = "probe-" + ++localSeq;
+    const done = (ok) => {
+      clearTimeout(t);
+      try {
+        port.onMessage.removeListener(on);
+        port.disconnect();
+      } catch (e) {}
+      resolve(ok);
+    };
+    const t = setTimeout(() => done(false), 3000);
+    const on = (m) => {
+      if (m && m.id === id && m.pong) done(true);
+    };
+    port.onMessage.addListener(on);
+    port.postMessage({ id, ping: true });
+  });
+}
+
 async function ensureOffscreen() {
+  let has = false;
   try {
-    const has = await withTimeout(chrome.offscreen.hasDocument(), 10000);
-    if (has) return;
+    has = await withTimeout(chrome.offscreen.hasDocument(), 10000);
   } catch (e) {
     JPOlog("offscreen.hasDocument: " + (e?.message || e));
   }
-  try {
-    await withTimeout(
-      chrome.offscreen.createDocument({
-        url: "src/offscreen/offscreen.html",
-        reasons: ["BLOBS"],
-        justification:
-          "Motor de traducción local (transformers.js + WebGPU) para JP Overlay",
-      }),
-      15000
-    );
-  } catch (e) {
-    JPOlog("offscreen.createDocument: " + (e?.message || e));
-    // document zombi: cierra y reintenta una vez
+  if (!has) {
+    try {
+      await createOffscreenDoc();
+    } catch (e) {
+      JPOlog("offscreen.createDocument: " + (e?.message || e));
+    }
+    return;
+  }
+  // existe: ¿está vivo?
+  const alive = await probeOffscreenAlive();
+  if (!alive) {
+    JPOlog("offscreen ZOMBI detectado — recreando");
     try {
       await withTimeout(chrome.offscreen.closeDocument(), 5000);
-    } catch (e2) {}
-    await withTimeout(
-      chrome.offscreen.createDocument({
-        url: "src/offscreen/offscreen.html",
-        reasons: ["BLOBS"],
-        justification:
-          "Motor de traducción local (transformers.js + WebGPU) para JP Overlay",
-      }),
-      15000
-    );
+    } catch (e) {}
+    try {
+      await createOffscreenDoc();
+    } catch (e) {
+      JPOlog("offscreen recreación: " + (e?.message || e));
+    }
   }
 }
 

@@ -224,7 +224,15 @@ async function runJobs() {
 
 // ---- el puerto se registra PRIMERO: garantiza respuesta siempre ----
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== "jpo-local") return;  port.onMessage.addListener((msg) => {
+  if (port.name !== "jpo-local") return;
+  port.onMessage.addListener((msg) => {
+    // sondeo de vida del SW: responde sin crear job
+    if (msg.ping) {
+      try {
+        port.postMessage({ id: msg.id, pong: true });
+      } catch (e) {}
+      return;
+    }
     // el modelo lo pide el SW en cada mensaje; arranque perezoso si
     // aún no hay ninguno cargado ('nllb-gpu' = NLLB intentando WebGPU)
     const wanted =
