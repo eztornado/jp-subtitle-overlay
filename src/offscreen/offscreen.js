@@ -100,7 +100,9 @@ async function runJobs() {
     // prioridad: la frase visible (urgent) por delante de la precarga
     jobs.sort((a, b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0));
     const job = jobs.shift();
-    if (!ja2en || !en2es) {
+    // exige solo los modelos que la ruta del destino realmente usa:
+    // inglés nunca necesita en→es
+    if (!ja2en || (job.target !== "en" && !en2es)) {
       job.res({ ok: false, error: "motor local aún cargando" });
       continue;
     }
