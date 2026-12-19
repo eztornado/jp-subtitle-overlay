@@ -25,7 +25,7 @@ Chromium 系ブラウザ（Chrome・Edge・Brave・Vivaldi・Helium など）向
 | 単語ツールチップ | 読み・品詞・辞書形・スペイン語の意味 |
 | ルビ（オプション） | 漢字の上にひらがなの読み |
 | 文脈表示 | 前の 1〜2 文（青）と次の文（グレー）を同じ大きさで、訳付き |
-| 文の翻訳 | **ローカル（WebGPU・拡張機能内）**・Google（キー不要）・**DeepL**（無料キー）・LibreTranslate、キャッシュ付き |
+| 文の翻訳 | **ローカル（WebGPU・拡張機能内）**・Google（キー不要）・**DeepL**（無料キー）・LibreTranslate、キャッシュ付き — **翻訳先の言語はスペイン語／英語から選択可能** |
 | 同期 | Netflix では自動キャリブレーション＋手動オフセット（±5 秒）、表示保持の賢い制御 |
 | YouTube | `timedtext`（json3）を取得し `video.currentTime` と同期。`webRequest` で署名済み URL を捕捉。プレーヤー字幕へのフォールバック付き |
 | Netflix | `*.nflxvideo.net` から **TTML トラック全体**を捕捉。`player-timedtext` DOM へのフォールバック付き |
@@ -77,9 +77,10 @@ vendor/dict/ja-es.json` で再コンパイル。
 ### 翻訳プロバイダー
 
 - **ローカル（推奨）** — 翻訳エンジンは拡張機能の内部（offscreen document）で動作：
-  transformers.js + ONNX の量子化 opus-mt モデル（ja→en→es）。
-  **WebGPU** を使用し、なければ CPU/WASM にフォールバック。ネットワークも
-  アカウントも不要。最初の翻訳はモデル読み込みで数秒かかります。
+  transformers.js + ONNX の量子化 opus-mt モデル（ja→en と en→es。
+  翻訳先が英語の場合は最初のモデルのみ実行で、さらに高速）。
+  **WebGPU** を使用し、なければ CPU/WASM にフォールバック。ネットワー
+  クもアカウントも不要。最初の翻訳はモデル読み込みで数秒かかります。
 - **Google (gtx)** — API キー不要。非公式エンドポイント。
 - **DeepL** — 月 50 万文字まで無料（[こちらで登録](https://www.deepl.com/pro-api)）。
 - **LibreTranslate** — 自前サーバー向け（注意：ja→es は中継翻訳で、CPU では遅い）。

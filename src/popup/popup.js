@@ -3,6 +3,7 @@
 const DEFAULTS = {
   enabled: true,
   provider: "google",
+  targetLang: "es",
   deeplKey: "",
   libreUrl: "http://localhost:5000",
   libreKey: "",
@@ -29,6 +30,7 @@ async function load() {
 
   $("enabled").checked = settings.enabled;
   $("provider").value = settings.provider;
+  $("targetLang").value = settings.targetLang || "es";
   $("deeplKey").value = settings.deeplKey;
   $("libreUrl").value = settings.libreUrl;
   $("libreKey").value = settings.libreKey;
@@ -97,6 +99,7 @@ async function save() {
   Object.assign(settings, {
     enabled: $("enabled").checked,
     provider: $("provider").value,
+    targetLang: $("targetLang").value || "es",
     deeplKey: $("deeplKey").value.trim(),
     libreUrl: $("libreUrl").value.trim(),
     libreKey: $("libreKey").value.trim(),
@@ -129,7 +132,7 @@ function debouncedSave() {
 }
 
 for (const id of [
-  "enabled", "provider", "deeplKey", "libreUrl", "libreKey",
+  "enabled", "provider", "targetLang", "deeplKey", "libreUrl", "libreKey",
   "fontSize", "bgOpacity", "youtubeBottom", "netflixBottom", "syncOffsetMs",
   "historyLines", "showNext",
   "colors", "furigana", "dictEs", "showEs", "hideNativeSubs",
@@ -169,7 +172,7 @@ $("test").addEventListener("click", async () => {
     const resp = await chrome.runtime.sendMessage({
       type: "jpo:translate",
       text: "猫が寝転がって日向ぼっこをしている。",
-      target: "es",
+      target: settings.targetLang || "es",
       provider: settings.provider,
       deeplKey: settings.deeplKey,
       libreUrl: settings.libreUrl,

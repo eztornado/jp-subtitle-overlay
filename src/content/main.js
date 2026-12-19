@@ -47,6 +47,7 @@
     syncOffsetMs: 0, // ajuste manual de sincronía con el audio (±ms)
     historyLines: 1, // frases anteriores visibles (contexto estilo Migaku)
     showNext: true, // mostrar la frase siguiente (adelanto)
+    targetLang: "es", // idioma de traducción de las frases: 'es' | 'en'
     youtubeBottom: 60, // px sobre la barra de controles
     netflixBottom: 16, // % de altura del player
   };
@@ -76,8 +77,28 @@
   function watchSettings() {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local" || !changes["jpo:settings"]) return;
+      const prev = settings;
       settings = { ...DEFAULTS, ...(changes["jpo:settings"].newValue || {}) };
       JPO.settings = settings;
+
+      // cambio de idioma destino: invalida las cachés de sesión y el
+      // contexto, y fuerza re-traducción de la frase visible (los
+      // valores del SW siguen cacheados por idioma)
+      if ((prev.targetLang || "es") !== (settings.targetLang || "es")) {
+        const wasKey = currentKey;
+        if (JPO.translator && JPO.translator.reset) JPO.translator.reset();
+        cache.clear();
+        historyList.length = 0;
+        renderHistory();
+        nextSig = ""; // invalida la firma del adelanto
+        renderNext(); // repinta sin traducción hasta que llegue la nueva
+        currentKey = null;
+        applySettings();
+        if (settings.enabled && wasKey) renderCue(wasKey);
+        if (!settings.enabled) setOverlayVisible(false);
+        return;
+      }
+
       applySettings();
       if (settings.enabled && currentKey) renderCue(currentKey);
       if (!settings.enabled) setOverlayVisible(false);
