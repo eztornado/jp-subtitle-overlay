@@ -467,6 +467,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
       switch (msg && msg.type) {
+        case "jpo:offscreen-recreate": {
+          // cura el offscreen zombi: documento abierto pero sin listeners
+          try {
+            await withTimeout(chrome.offscreen.closeDocument(), 10000);
+          } catch (e) {}
+          try {
+            await withTimeout(
+              chrome.offscreen.createDocument({
+                url: "src/offscreen/offscreen.html",
+                reasons: ["BLOBS"],
+                justification: "recreación diagnóstica del motor local",
+              }),
+              15000
+            );
+            sendResponse({ ok: true });
+          } catch (e) {
+            sendResponse({ ok: false, error: String(e?.message || e) });
+          }
+          break;
+        }
         case "jpo:translate": {
           // la frase visible tiene prioridad absoluta: aborta la batch
           // de precarga que esté en vuelo (se re-encolará desde el content)

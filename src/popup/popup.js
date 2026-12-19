@@ -233,12 +233,11 @@ $("diag").addEventListener("click", async () => {
   if (got["jpo:nllbGpuFailed"]) put("   ⚠ NLLB-GPU falló antes → ahora WASM (marca la casilla para reintentar GPU)");
 
   // 4) puerto directo popup → offscreen (salta el service worker)
-  put("4) probando puerto directo al motor (≈30 s la 1ª vez)…");
-  const t0 = Date.now();
-  try {
+  const tryPort = async (tag) => {
+    const t = Date.now();
     const port = chrome.runtime.connect({ name: "jpo-local" });
     const resp = await new Promise((resolve) => {
-      const id = "diag-" + Date.now();
+      const id = "diag-" + tag + "-" + Date.now();
       const onMsg = (m) => {
         if (m && m.id === id) { port.onMessage.removeListener(onMsg); resolve(m); }
       };
@@ -251,10 +250,24 @@ $("diag").addEventListener("click", async () => {
       });
       setTimeout(() => { port.onMessage.removeListener(onMsg); resolve({ ok: false, error: "sin respuesta en 30 s" }); }, 30000);
     });
-    const secs = ((Date.now() - t0) / 1000).toFixed(1);
-    if (resp.ok) put("4) ✔ motor respondió en " + secs + " s → " + (resp.texts && resp.texts[0]));
-    else put("4) ✖ motor: " + (resp.error || "sin respuesta"));
+    const secs = ((Date.now() - t) / 1000).toFixed(1);
     try { port.disconnect(); } catch (e) {}
+    return { resp, secs };
+  };
+
+  put("4) probando puerto directo al motor (≈30 s la 1ª vez)…");
+  try {
+    const { resp, secs } = await tryPort("a");
+    if (resp.ok) {
+      put("4) ✔ motor respondió en " + secs + " s → " + (resp.texts && resp.texts[0]));
+    } else {
+      put("4) ✖ " + (resp.error || "sin respuesta") + " — recreando el offscreen y reintentando…");
+      const rec = await chrome.runtime.sendMessage({ type: "jpo:offscreen-recreate" });
+      put("   recreación: " + (rec && rec.ok ? "OK" : "✖ " + (rec && rec.error)));
+      const { resp: resp2, secs: secs2 } = await tryPort("b");
+      if (resp2.ok) put("4b) ✔ tras recrear: respondió en " + secs2 + " s → " + (resp2.texts && resp2.texts[0]));
+      else put("4b) ✖ tras recrear: " + (resp2.error || "sin respuesta"));
+    }
   } catch (e) {
     put("4) ✖ puerto: " + (e?.message || e));
   }
