@@ -238,8 +238,15 @@
               true
             );
           }
-          const out =
+          let out =
             resp && resp.ok && resp.texts && resp.texts[0] ? resp.texts[0] : "";
+          // FALLBACK GARANTIZADO: si el motor local no responde tras dos
+          // intentos, la frase se traduce por Google para que SIEMPRE
+          // haya español en pantalla (el motor sigue recuperándose
+          // detrás; configurable con localFallback=false)
+          if (!out && (JPO.settings || {}).localFallback !== false) {
+            out = await askSW({ ...fields, provider: "google" }, text, ctx);
+          }
           if (!out) {
             JPO.lastTranslateError = String(
               (resp && resp.error) || "sin respuesta"

@@ -608,7 +608,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           try {
             const got = await chrome.storage.local.get("jpo:lastCreate");
             const last = got["jpo:lastCreate"] || 0;
-            if (Date.now() - last < 20000) skip = true;
+            if (Date.now() - last < 60000) skip = true; // 60 s: cubre la carga de modelos
           } catch (e) {}
           if (skip) {
             sendResponse({ ok: true, skipped: true });
