@@ -184,7 +184,9 @@ async function doTranslateBatch(msg, signal) {
             !!msg.urgent,
             msg.target,
             Array.isArray(msg.ctx) ? msg.ctx.slice(-2) : null,
-            msg.patient ? 180000 : 45000,
+            // vídeo: 90 s — la primera carga de NLLB en GPU puede
+            // tardar; el hold + historial absorben la espera
+            msg.patient ? 180000 : 90000,
             msg.localModel || "opus"
           );
           if (!resp || !resp.ok || !Array.isArray(resp.texts)) {

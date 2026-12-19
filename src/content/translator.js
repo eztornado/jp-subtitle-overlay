@@ -28,15 +28,24 @@
   }
 
   async function askSW(text, ctx) {
-    const resp = await chrome.runtime.sendMessage({
-      type: "jpo:translate",
-      text,
-      ctx: Array.isArray(ctx) ? ctx.slice(-2) : undefined,
-      ...msgFields(),
-    });
-    if (resp && resp.ok) return resp.text || "";
-    JPO.log?.("traducción fallida: " + (resp && resp.error));
-    return "";
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: "jpo:translate",
+        text,
+        ctx: Array.isArray(ctx) ? ctx.slice(-2) : undefined,
+        ...msgFields(),
+      });
+      if (resp && resp.ok) return resp.text || "";
+      JPO.log?.("traducción fallida: " + (resp && resp.error));
+      return "";
+    } catch (e) {
+      // extensión recargada con la pestaña vieja abierta: el content
+      // script queda huérfano y todos los mensajes fallan
+      if (/invalidated|receiving end/i.test(String(e?.message || e))) {
+        JPO.invalidated = true;
+      }
+      return "";
+    }
   }
 
   async function pump() {
@@ -92,7 +101,8 @@
   JPO.translator = {
     /** Urgente: para la frase que se está mostrando AHORA.
      *  ctx: hasta 2 frases previas — el motor local las usa como
-     *  contexto para desambiguar la traducción. */
+     *  contexto. Reintenta 2 veces: la primera carga de NLLB en GPU
+     *  puede superar el timeout del SW; tras cargar responde al instante. */
     async translate(text, ctx) {
       if (!text) return "";
       const fields = msgFields();
@@ -100,7 +110,14 @@
       if (hit && hit.lang === fields.target) return hit.tr;
       urgentBusy = true;
       try {
-        const out = await askSW(text, ctx);
+        let out = "";
+        for (let attempt = 0; attempt < 3 && !out; attempt++) {
+          if (attempt) {
+            await new Promise((r) => setTimeout(r, 3000 * attempt));
+            if (!chrome.runtime?.id) break; // extensión recargada
+          }
+          out = await askSW(text, ctx);
+        }
         if (out) {
           mem.set(text, { lang: fields.target, tr: out });
           pending.delete(text); // ya resuelta, no la re-pida la batch

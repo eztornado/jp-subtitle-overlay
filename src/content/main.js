@@ -256,6 +256,12 @@
     } else if (entry.es) {
       esEl.className = "jpo-es";
       esEl.textContent = entry.es;
+    } else if (JPO.invalidated) {
+      // content script huérfano: la extensión se recargó con la
+      // pestaña abierta — sin reconexión posible
+      esEl.className = "jpo-es";
+      esEl.textContent =
+        "⚠ Recarga esta página (F5) para reconectar la extensión";
     } else if (entry.pending) {
       esEl.className = "jpo-es jpo-es-loading";
       esEl.textContent = "";
