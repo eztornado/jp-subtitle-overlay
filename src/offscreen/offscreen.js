@@ -193,21 +193,30 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
+// recarga serializada: una sola init() a la vez y la última
+// selección gana (cada init() relee el ajuste vigente en storage)
+let initChain = Promise.resolve();
+function scheduleInit() {
+  initChain = initChain
+    .then(() => init())
+    .catch(() => {});
+}
+
 // recarga del motor al cambiar «Modelo local» en el popup
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" || !changes["jpo:settings"]) return;
   const ns = changes["jpo:settings"].newValue || {};
   const kind = ns.localModel === "nllb" ? "nllb" : "opus";
-  if (kind !== engineKind) {
-    mainPipe = null;
-    ja2en = null;
-    en2es = null;
-    setStatus({ state: "starting", error: null, engine: kind });
-    init();
-  }
+  if (kind === engineKind) return;
+  mainPipe = null;
+  ja2en = null;
+  en2es = null;
+  setStatus({ state: "starting", error: null, engine: kind });
+  scheduleInit();
 });
 
 setStatus({ state: "starting", error: null });
+scheduleInit();
 
 // ---- carga del motor (dinámica, con diagnóstico) ----
 async function init() {
@@ -293,5 +302,3 @@ async function init() {
   // el motor terminó (listo o roto): procesa las urgentes en espera
   runJobs();
 }
-
-init();

@@ -81,10 +81,14 @@
       settings = { ...DEFAULTS, ...(changes["jpo:settings"].newValue || {}) };
       JPO.settings = settings;
 
-      // cambio de idioma destino: invalida las cachés de sesión y el
-      // contexto, y fuerza re-traducción de la frase visible (los
-      // valores del SW siguen cacheados por idioma)
-      if ((prev.targetLang || "es") !== (settings.targetLang || "es")) {
+      // cambio de idioma destino o de motor local: invalida las
+      // cachés de sesión y el contexto, y fuerza re-traducción de la
+      // frase visible (las claves del SW ya separan por idioma/motor)
+      const langChanged =
+        (prev.targetLang || "es") !== (settings.targetLang || "es");
+      const engineChanged =
+        (prev.localModel || "opus") !== (settings.localModel || "opus");
+      if (langChanged || engineChanged) {
         const wasKey = currentKey;
         if (JPO.translator && JPO.translator.reset) JPO.translator.reset();
         cache.clear();

@@ -184,6 +184,7 @@ $("test").addEventListener("click", async () => {
       type: "jpo:translate",
       text: "猫が寝転がって日向ぼっこをしている。",
       target: settings.targetLang || "es",
+      localModel: settings.localModel || "opus",
       provider: settings.provider,
       deeplKey: settings.deeplKey,
       libreUrl: settings.libreUrl,

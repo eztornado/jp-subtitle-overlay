@@ -20,6 +20,7 @@
     return {
       provider: s.provider || "google",
       target: s.targetLang || "es",
+      localModel: s.localModel || "opus",
       deeplKey: s.deeplKey || "",
       libreUrl: s.libreUrl || "",
       libreKey: s.libreKey || "",

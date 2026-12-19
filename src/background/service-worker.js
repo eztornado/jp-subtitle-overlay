@@ -29,6 +29,11 @@ function cacheKey(msg) {
     ":" +
     (msg.target || "es") +
     ":" +
+    // el motor local tiene variantes (opus/nllb): sus traducciones no
+    // deben mezclarse en la misma clave
+    ((msg.provider || "google").toLowerCase() === "local"
+      ? (msg.localModel || "opus") + ":"
+      : "") +
     fnv1a(msg.text || "")
   );
 }
@@ -157,6 +162,7 @@ async function doTranslateBatch(msg, signal) {
       text: texts[i],
       provider: msg.provider,
       target: msg.target,
+      localModel: msg.localModel,
     });
     if (cached != null) results[i] = cached;
     else missingIdx.push(i);
@@ -206,9 +212,16 @@ async function doTranslateBatch(msg, signal) {
     missingIdx.forEach((origIdx, j) => {
       const tr = (trs && trs[j]) || "";
       results[origIdx] = tr;
-      if (tr) {
+      if (tr && !msg.ctx) {
+        // no persistir traducciones hechas CON contexto: la versión por
+        // frase pura la llena la precarga (determinista, sin ctx viejo)
         cacheSet(
-          { text: texts[origIdx], provider: msg.provider, target: msg.target },
+          {
+            text: texts[origIdx],
+            provider: msg.provider,
+            target: msg.target,
+            localModel: msg.localModel,
+          },
           tr
         ).catch(() => {});
       }
@@ -384,6 +397,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               provider: msg.provider,
               urgent: true,
               ctx: Array.isArray(msg.ctx) ? msg.ctx.slice(-2) : null,
+              localModel: msg.localModel,
               deeplKey: msg.deeplKey,
               libreUrl: msg.libreUrl,
               libreKey: msg.libreKey,
