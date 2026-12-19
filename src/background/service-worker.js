@@ -406,6 +406,30 @@ async function ensureOffscreen() {
   }
 }
 
+// traza persistente y estado del motor: legibles desde el
+// diagnóstico y directamente del perfil del navegador
+async function swlog(s) {
+  try {
+    const got = await chrome.storage.local.get("jpo:sw-log");
+    const log = (got["jpo:sw-log"] || []).slice(-60);
+    log.push(new Date().toISOString().slice(11, 19) + " SW  " + s);
+    await chrome.storage.local.set({ "jpo:sw-log": log });
+  } catch (e) {}
+}
+
+async function persistLocalStatus(patch) {
+  try {
+    const got = await chrome.storage.local.get("jpo:local-status");
+    await chrome.storage.local.set({
+      "jpo:local-status": {
+        ...(got["jpo:local-status"] || {}),
+        ...patch,
+        ts: Date.now(),
+      },
+    });
+  } catch (e) {}
+}
+
 function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
   swlog("job " + String(texts[0]).slice(0, 12) + " engine=" + engine + " t=" + (timeoutMs || 45000));
   return new Promise(async (resolve) => {
