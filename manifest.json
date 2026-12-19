@@ -1,0 +1,63 @@
+{
+  "manifest_version": 3,
+  "name": "JP Overlay — Aprende japonés con Netflix y YouTube",
+  "description": "Superpone los subtítulos en japonés tokenizados con colores (sustantivos, verbos, adjetivos, partículas…) y la traducción en español debajo. Compatible con YouTube y Netflix.",
+  "version": "0.1.0",
+  "permissions": ["storage", "scripting", "webRequest", "offscreen"],
+  "host_permissions": [
+    "*://www.youtube.com/*",
+    "https://www.netflix.com/*",
+    "https://translate.googleapis.com/*",
+    "https://api-free.deepl.com/*",
+    "https://api.deepl.com/*",
+    "https://*.nflxvideo.net/*",
+    "https://huggingface.co/*",
+    "https://*.hf.co/*",
+    "https://*.huggingface.co/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "background": {
+    "service_worker": "src/background/service-worker.js"
+  },
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "JP Overlay — configuración"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://www.youtube.com/*"],
+      "js": ["src/content/youtube-page.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": ["*://www.youtube.com/*", "https://www.netflix.com/*"],
+      "js": [
+        "src/content/tokenizer.js",
+        "src/content/translator.js",
+        "src/content/dict.js",
+        "src/content/youtube.js",
+        "src/content/netflix.js",
+        "src/content/main.js"
+      ],
+      "css": ["src/content/overlay.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "vendor/kuromoji/*",
+        "vendor/kuromoji/dict/*",
+        "vendor/dict/*"
+      ],
+      "matches": ["*://www.youtube.com/*", "https://www.netflix.com/*"]
+    }
+  ]
+}

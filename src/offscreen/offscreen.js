@@ -1,0 +1,128 @@
+/* ============================================================
+   JP Overlay — motor de traducción LOCAL (offscreen document)
+   Corre transformers.js + ONNX dentro de la propia extensión:
+     · ja→en y en→es con opus-mt cuantizado (q8)
+     · device: WebGPU (tu GTX 1650) con fallback a WASM/CPU
+   Se comunica con el service worker por un puerto (jpo-local) y
+   publica su estado en chrome.storage.local (jpo:local-status).
+   Cola de trabajos con prioridad: la frase visible (urgent)
+   salta por delante de la precarga.
+   ============================================================ */
+import { pipeline, env } from "../vendor/transformers/transformers.min.js";
+
+// modelos: primero los locales (vendor/hf, instalados por setup.sh);
+// si falta algo, descarga remota desde HuggingFace (y caché del
+// navegador para las siguientes veces)
+env.allowLocalModels = true;
+env.allowRemoteModels = true;
+env.localModelPath = chrome.runtime.getURL("vendor/hf/");
+env.backends.onnx.wasm.wasmPaths = chrome.runtime.getURL("vendor/transformers/");
+
+const STORE = "jpo:local-status";
+
+function setStatus(patch) {
+  chrome.storage.local.get(STORE, (o) => {
+    const cur = o[STORE] || {};
+    chrome.storage.local.set({
+      [STORE]: { ...cur, ...patch, ts: Date.now() },
+    });
+  });
+}
+
+let ja2en = null;
+let en2es = null;
+
+const jobs = [];
+let running = false;
+
+async function detectDevice() {
+  if (!navigator.gpu) return "wasm";
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    return adapter ? "webgpu" : "wasm";
+  } catch (e) {
+    return "wasm";
+  }
+}
+
+function pick(o) {
+  if (!o) return "";
+  if (typeof o === "string") return o;
+  return o.translation_text ?? o.text ?? "";
+}
+
+async function init() {
+  try {
+    const device = await detectDevice();
+    setStatus({ state: "loading", device, error: null });
+    console.debug("[JPO offscreen] dispositivo:", device);
+
+    const opts = {
+      dtype: "q8",
+      device,
+      progress_callback: (p) => {
+        if (p && p.status === "progress" && p.total) {
+          setStatus({
+            state: "loading",
+            device,
+            file: p.file || "",
+            pct: Math.round((p.loaded / p.total) * 100),
+          });
+        }
+      },
+    };
+
+    ja2en = await pipeline("translation", "Xenova/opus-mt-ja-en", opts);
+    en2es = await pipeline("translation", "Xenova/opus-mt-en-es", opts);
+    setStatus({ state: "ready", device, error: null, pct: 100 });
+    console.debug("[JPO offscreen] motor listo");
+  } catch (e) {
+    setStatus({ state: "error", error: String(e?.message || e) });
+    console.debug("[JPO offscreen] error de carga:", e);
+  }
+}
+
+// ja→en→es (Argos/LibreTranslate también hace pivote: no existe
+// par directo pequeño ja→es)
+async function translateTexts(texts) {
+  const mid = await ja2en(texts, { max_new_tokens: 96 });
+  const enTexts = mid.map(pick).filter((s) => s !== "" || true);
+  const out = await en2es(enTexts, { max_new_tokens: 128 });
+  return out.map(pick);
+}
+
+async function runJobs() {
+  if (running) return;
+  running = true;
+  while (jobs.length) {
+    // prioridad: la frase visible (urgent) por delante de la precarga
+    jobs.sort((a, b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0));
+    const job = jobs.shift();
+    if (!ja2en || !en2es) {
+      job.res({ ok: false, error: "motor local aún cargando" });
+      continue;
+    }
+    try {
+      const texts = await translateTexts(job.texts);
+      job.res({ ok: true, texts });
+    } catch (e) {
+      job.res({ ok: false, error: String(e?.message || e) });
+    }
+  }
+  running = false;
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "jpo-local") return;
+  port.onMessage.addListener((msg) => {
+    jobs.push({
+      texts: msg.texts || [],
+      urgent: !!msg.urgent,
+      res: (resp) => port.postMessage({ id: msg.id, ...resp }),
+    });
+    runJobs();
+  });
+});
+
+setStatus({ state: "starting" });
+init();

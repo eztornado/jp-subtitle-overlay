@@ -1,0 +1,382 @@
+/* ============================================================
+   JP Overlay — service worker (MV3)
+   · Traduce ja→es con Google (no oficial, sin key), DeepL o
+     LibreTranslate, con caché en chrome.storage.local.
+     Soporta batches (una petición para N frases) — DeepL y
+     LibreTranslate traducen el array de golpe; Google usa un
+     pool de concurrencia.
+   · Inyecta kuromoji.js en la pestaña bajo demanda.
+   · Espía la red (webRequest) para reenviar URLs de subtítulos.
+   ============================================================ */
+
+const CACHE_PREFIX = "t:";
+const CACHE_MAX = 1200;
+
+// ---------- utilidades ----------
+function fnv1a(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function cacheKey(msg) {
+  return (
+    CACHE_PREFIX + (msg.provider || "google") + ":es:" + fnv1a(msg.text || "")
+  );
+}
+
+async function cacheGet(msg) {
+  const key = cacheKey(msg);
+  const got = await chrome.storage.local.get(key);
+  const hit = got[key];
+  return hit && hit.text === msg.text ? hit.tr : null;
+}
+
+async function cacheSet(msg, tr) {
+  const key = cacheKey(msg);
+  await chrome.storage.local.set({
+    [key]: { text: msg.text, tr, ts: Date.now() },
+  });
+  // limpieza ocasional (LRU aproximado)
+  if (Math.random() < 0.05) {
+    const all = await chrome.storage.local.get(null);
+    const entries = Object.entries(all)
+      .filter(([k]) => k.startsWith(CACHE_PREFIX))
+      .sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0));
+    const extra = entries.length - CACHE_MAX;
+    for (let i = 0; i < extra; i++)
+      await chrome.storage.local.remove(entries[i][0]);
+  }
+}
+
+// ---------- proveedores (todos devuelven arrays de N traducciones) ----------
+async function googleTexts(texts, target, signal) {
+  const out = new Array(texts.length).fill("");
+  const CONCURRENCY = 3;
+  let i = 0;
+  async function worker() {
+    while (i < texts.length) {
+      const idx = i++;
+      try {
+        const url =
+          "https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=" +
+          target +
+          "&dt=t&q=" +
+          encodeURIComponent(texts[idx]);
+        const r = await fetch(url, { signal });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const d = await r.json();
+        if (Array.isArray(d) && Array.isArray(d[0]))
+          out[idx] = d[0].map((seg) => seg && seg[0]).join("") || "";
+      } catch (e) {
+        if (e && e.name === "AbortError") throw e;
+        JPOlog("google[" + idx + "]: " + (e?.message || e));
+      }
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, texts.length) }, worker)
+  );
+  return out;
+}
+
+function JPOlog(s) {
+  console.debug("[JPO SW]", s);
+}
+
+async function deepLTexts(texts, target, key, signal) {
+  if (!key) throw new Error("falta la DeepL API key (ajústala en el popup)");
+  const host = key.trim().endsWith(":fx")
+    ? "https://api-free.deepl.com"
+    : "https://api.deepl.com";
+  const r = await fetch(host + "/v2/translate", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "DeepL-Auth-Key " + key.trim(),
+    },
+    body: JSON.stringify({
+      text: texts, // batch: hasta 50 textos por petición
+      target_lang: (target || "es").toUpperCase(),
+      source_lang: "JA",
+    }),
+    signal,
+  });
+  if (!r.ok) throw new Error("deepl HTTP " + r.status);
+  const d = await r.json();
+  return (d.translations || []).map((t) => (t && t.text) || "");
+}
+
+// LibreTranslate suele procesar en serie (self-host): troceamos en
+// peticiones pequeñas para que una urgent nunca quede atrapada detrás
+// de una batch gigante en el servidor.
+const LIBRE_CHUNK = 2;
+
+async function libreTexts(texts, target, url, key, signal) {
+  if (!url) throw new Error("falta la URL de LibreTranslate (ajústala en el popup)");
+  const out = [];
+  for (let i = 0; i < texts.length; i += LIBRE_CHUNK) {
+    const chunk = texts.slice(i, i + LIBRE_CHUNK);
+    const r = await fetch(url.replace(/\/+$/, "") + "/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        q: chunk,
+        source: "ja",
+        target: target || "es",
+        format: "text",
+        api_key: key || undefined,
+      }),
+      signal,
+    });
+    if (!r.ok) throw new Error("libre HTTP " + r.status);
+    const d = await r.json();
+    if (Array.isArray(d.translatedText)) out.push(...d.translatedText);
+    else if (typeof d.translatedText === "string") out.push(d.translatedText);
+    else throw new Error("respuesta libre inesperada");
+  }
+  return out;
+}
+
+// traduce un array respetando la caché individual
+async function doTranslateBatch(msg, signal) {
+  const texts = msg.texts || [];
+  const results = new Array(texts.length).fill(null);
+  const missingIdx = [];
+
+  for (let i = 0; i < texts.length; i++) {
+    const cached = await cacheGet({ text: texts[i], provider: msg.provider });
+    if (cached != null) results[i] = cached;
+    else missingIdx.push(i);
+  }
+
+  if (missingIdx.length) {
+    const fresh = missingIdx.map((i) => texts[i]);
+    let trs = [];
+    let batchError = null;
+    try {
+      switch ((msg.provider || "google").toLowerCase()) {
+        case "local":
+          trs = await localTranslate(fresh, !!msg.urgent);
+          break;
+        case "deepl":
+          trs = await deepLTexts(fresh, msg.target || "es", msg.deeplKey, signal);
+          break;
+        case "libre":
+          trs = await libreTexts(
+            fresh,
+            msg.target || "es",
+            msg.libreUrl,
+            msg.libreKey,
+            signal
+          );
+          break;
+        default:
+          trs = await googleTexts(fresh, msg.target || "es", signal);
+      }
+    } catch (e) {
+      batchError = e;
+    }
+    missingIdx.forEach((origIdx, j) => {
+      const tr = (trs && trs[j]) || "";
+      results[origIdx] = tr;
+      if (tr) {
+        cacheSet({ text: texts[origIdx], provider: msg.provider }, tr).catch(
+          () => {}
+        );
+      }
+    });
+    if (batchError) throw batchError;
+  }
+  return results;
+}
+
+// batch de precarga en vuelo: una petición urgent (la frase que se está
+// viendo AHORA) la aborta para no esperar detrás de ella en el servidor
+let batchController = null;
+
+// ---------- espía de subtítulos por red (técnica tipo Migaku) ----------
+// 1) YouTube: cuando el reproductor pide /api/timedtext (URL firmada con
+//    tokens POT), se la reenviamos al content script para que la use.
+// 2) Netflix: cuando el reproductor descarga la pista TTML completa de
+//    *.nflxvideo.net, el SW la re-descarga y envía el XML al content script.
+
+// DEDUP crítico: sin esto, el fetch que hace NUESTRO content script de una
+// URL espiada vuelve a verse por el listener → bucle infinito de recargas
+// y spam de traducciones. Clave normalizada (sin el param fmt) para que
+// la misma pista con formatos distintos también cuente como repetida.
+const seenUrls = new Map(); // tabId → Map(urlKey → ts)
+
+function dedupKey(url) {
+  return String(url).replace(/([?&])fmt=[^&]*/, "");
+}
+
+function isDuplicate(tabId, url) {
+  const key = dedupKey(url);
+  let s = seenUrls.get(tabId);
+  if (!s) {
+    s = new Map();
+    seenUrls.set(tabId, s);
+  }
+  if (s.has(key)) return true;
+  s.set(key, Date.now());
+  if (s.size > 40) {
+    const oldest = [...s.entries()].sort((a, b) => a[1] - b[1])[0];
+    s.delete(oldest[0]);
+  }
+  return false;
+}
+
+chrome.webRequest.onBeforeRequest.addListener(
+  (details) => {
+    if (details.tabId < 0) return;
+    if (isDuplicate(details.tabId, details.url)) return;
+    try {
+      chrome.tabs
+        .sendMessage(details.tabId, {
+          type: "jpo:yt-timedtext-url",
+          url: details.url,
+        })
+        .catch(() => {});
+    } catch (e) {}
+  },
+  { urls: ["*://www.youtube.com/api/timedtext*"] }
+);
+
+chrome.webRequest.onHeadersReceived.addListener(
+  (details) => {
+    if (details.tabId < 0) return;
+    if (isDuplicate(details.tabId, details.url)) return;
+    const ct = (details.responseHeaders || []).find(
+      (h) => h.name && h.name.toLowerCase() === "content-type"
+    );
+    if (!ct || !/xml|ttml/i.test(ct.value || "")) return; // ignora segmentos de vídeo/audio
+    (async () => {
+      try {
+        const r = await fetch(details.url); // el SW no está sujeto a CORS
+        if (!r.ok) return;
+        const xml = await r.text();
+        if (!/<p[\s>]/i.test(xml)) return; // sanity check: parece TTML
+        chrome.tabs
+          .sendMessage(details.tabId, { type: "jpo:nf-ttml", xml })
+          .catch(() => {});
+      } catch (e) {}
+    })();
+  },
+  { urls: ["https://*.nflxvideo.net/*"] },
+  ["responseHeaders"]
+);
+
+// ---------- motor local (offscreen document con WebGPU/WASM) ----------
+let localPort = null;
+let localSeq = 0;
+
+async function ensureOffscreen() {
+  try {
+    const has = await chrome.offscreen.hasDocument();
+    if (has) return;
+  } catch (e) {}
+  try {
+    await chrome.offscreen.createDocument({
+      url: "src/offscreen/offscreen.html",
+      reasons: ["BLOBS"],
+      justification:
+        "Motor de traducción local (transformers.js + WebGPU) para JP Overlay",
+    });
+  } catch (e) {
+    /* ya existe: */
+  }
+}
+
+function localTranslate(texts, urgent) {
+  return new Promise(async (resolve) => {
+    try {
+      await ensureOffscreen();
+      if (!localPort) {
+        localPort = chrome.runtime.connect({ name: "jpo-local" });
+        localPort.onDisconnect.addListener(() => {
+          localPort = null;
+        });
+      }
+      const port = localPort;
+      const id = ++localSeq;
+      const onMsg = (resp) => {
+        if (resp && resp.id === id) {
+          port.onMessage.removeListener(onMsg);
+          resolve(resp);
+        }
+      };
+      port.onMessage.addListener(onMsg);
+      port.postMessage({ id, texts, urgent });
+    } catch (e) {
+      resolve({ ok: false, error: String(e?.message || e) });
+    }
+  });
+}
+
+// ---------- mensajería ----------
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    try {
+      switch (msg && msg.type) {
+        case "jpo:translate": {
+          // la frase visible tiene prioridad absoluta: aborta la batch
+          // de precarga que esté en vuelo (se re-encolará desde el content)
+          if (batchController) {
+            try {
+              batchController.abort();
+            } catch (e) {}
+            batchController = null;
+          }
+          const texts = await doTranslateBatch({
+            texts: [msg.text],
+            target: msg.target,
+            provider: msg.provider,
+            deeplKey: msg.deeplKey,
+            libreUrl: msg.libreUrl,
+            libreKey: msg.libreKey,
+          });
+          sendResponse({ ok: true, text: texts[0] || "" });
+          break;
+        }
+        case "jpo:translate-batch": {
+          batchController = new AbortController();
+          try {
+            const texts = await doTranslateBatch(msg, batchController.signal);
+            sendResponse({ ok: true, texts });
+          } finally {
+            batchController = null;
+          }
+          break;
+        }
+        case "jpo:inject-kuromoji": {
+          if (sender.tab && sender.tab.id != null) {
+            await chrome.scripting.executeScript({
+              target: { tabId: sender.tab.id },
+              files: ["vendor/kuromoji/kuromoji.js"],
+            });
+            sendResponse({ ok: true });
+          } else {
+            sendResponse({ ok: false, error: "sin tabId" });
+          }
+          break;
+        }
+        case "jpo:cache-clear": {
+          const all = await chrome.storage.local.get(null);
+          const keys = Object.keys(all).filter((k) => k.startsWith(CACHE_PREFIX));
+          if (keys.length) await chrome.storage.local.remove(keys);
+          sendResponse({ ok: true, removed: keys.length });
+          break;
+        }
+        default:
+          sendResponse({ ok: false, error: "mensaje desconocido" });
+      }
+    } catch (e) {
+      sendResponse({ ok: false, error: String(e?.message || e) });
+    }
+  })();
+  return true; // respuesta asíncrona
+});

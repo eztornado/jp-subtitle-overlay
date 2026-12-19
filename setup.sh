@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# =============================================================
+# JP Overlay — instalación de dependencias offline
+#
+#   · kuromoji.js + ipadic               (tokenizador POS japonés)
+#   · JMdict → vendor/dict/ja-es.json    (diccionario ja→es)
+#   · transformers.js + ONNX WASM        (motor de traducción local)
+#   · opus-mt ja→en y en→es (q8)         (modelos ~200 MB)
+#
+# El motor local corre DENTRO de la extensión (offscreen document):
+# WebGPU en tu GTX 1650, fallback WASM/CPU. Sin servidores externos.
+#
+# Requisitos: curl, tar, python3
+# =============================================================
+set -euo pipefail
+cd "$(dirname "$0")"
+
+TMPROOT=$(mktemp -d)
+trap 'rm -rf "$TMPROOT"' EXIT
+
+KUROMOJI_VER=0.1.2
+JMDICT_URL="http://ftp.edrdg.org/pub/Nihongo/JMdict.gz"
+
+# ---------- 1) kuromoji ----------
+if [ ! -f vendor/kuromoji/kuromoji.js ] || [ -z "$(ls -A vendor/kuromoji/dict 2>/dev/null || true)" ]; then
+  echo "→ descargando kuromoji ${KUROMOJI_VER}…"
+  curl -fsSL "https://registry.npmjs.org/kuromoji/-/kuromoji-${KUROMOJI_VER}.tgz" -o "$TMPROOT/kuromoji.tgz"
+  tar -xzf "$TMPROOT/kuromoji.tgz" -C "$TMPROOT"
+  mkdir -p vendor/kuromoji/dict
+  cp "$TMPROOT/package/build/kuromoji.js" vendor/kuromoji/
+  cp "$TMPROOT"/package/dict/*.dat.gz vendor/kuromoji/dict/
+  echo "✔ kuromoji instalado ($(du -sh vendor/kuromoji | cut -f1))"
+else
+  echo "· kuromoji ya está instalado"
+fi
+
+# ---------- 2) diccionario ja→es (JMdict) ----------
+if [ ! -f vendor/dict/ja-es.json ]; then
+  echo "→ descargando JMdict (glosas en español)…"
+  curl -fsSL "$JMDICT_URL" -o "$TMPROOT/JMdict.gz"
+  python3 tools/build-dict.py "$TMPROOT/JMdict.gz" vendor/dict/ja-es.json
+else
+  echo "· diccionario ja→es ya está compilado ($(du -sh vendor/dict/ja-es.json | cut -f1))"
+fi
+
+# ---------- 3) transformers.js (motor de inferencia ONNX) ----------
+# v3.7.6: el dist incluye el WASM de ONNX Runtime (jsep: WebGPU + CPU)
+TRANSFORMERS_VER=3.7.6
+if [ ! -f vendor/transformers/transformers.min.js ] || [ ! -f vendor/transformers/ort-wasm-simd-threaded.jsep.wasm ]; then
+  echo "→ descargando @huggingface/transformers v${TRANSFORMERS_VER}…"
+  curl -fsSL "https://registry.npmjs.org/@huggingface/transformers/-/transformers-${TRANSFORMERS_VER}.tgz" -o "$TMPROOT/transformers.tgz"
+  tar -xzf "$TMPROOT/transformers.tgz" -C "$TMPROOT"
+  mkdir -p vendor/transformers
+  cp "$TMPROOT"/package/dist/* vendor/transformers/
+  rm -f vendor/transformers/*.map
+  echo "✔ transformers.js instalado ($(du -sh vendor/transformers | cut -f1))"
+else
+  echo "· transformers.js ya está instalado"
+fi
+
+# ---------- 4) modelos de traducción (opus-mt cuantizados) ----------
+fetch_model() {
+  local repo="$1"
+  local name
+  name=$(basename "$repo")
+  local dir="vendor/hf/Xenova/$name"
+  if [ -f "$dir/onnx/encoder_model_quantized.onnx" ] && [ -f "$dir/onnx/decoder_model_merged_quantized.onnx" ]; then
+    echo "· $name ya está descargado"
+    return
+  fi
+  echo "→ descargando $repo (solo ficheros cuantizados)…"
+  mkdir -p "$dir/onnx"
+  # solo los dos ONNX que usa transformers.js (seq2seq con KV merge)
+  curl -fsSL "https://huggingface.co/$repo/resolve/main/onnx/encoder_model_quantized.onnx" -o "$dir/onnx/encoder_model_quantized.onnx"
+  curl -fsSL "https://huggingface.co/$repo/resolve/main/onnx/decoder_model_merged_quantized.onnx" -o "$dir/onnx/decoder_model_merged_quantized.onnx"
+  curl -fsSL "https://huggingface.co/api/models/$repo" | python3 -c "
+import json,sys
+for f in json.load(sys.stdin)['siblings']:
+    n = f['rfilename']
+    if not n.startswith('onnx/'):
+        print(n)
+" > "$TMPROOT/files.txt"
+  local total=2
+  while read -r f; do
+    [ -z "$f" ] && continue
+    mkdir -p "$dir/$(dirname "$f")"
+    curl -fsSL "https://huggingface.co/$repo/resolve/main/$f" -o "$dir/$f" && total=$((total+1))
+  done < "$TMPROOT/files.txt"
+  echo "✔ $name listo ($total ficheros, $(du -sh "$dir" | cut -f1))"
+}
+
+fetch_model "Xenova/opus-mt-ja-en"
+fetch_model "Xenova/opus-mt-en-es"
+
+echo
+echo "✔ Listo. Carga la carpeta como extensión desempaquetada:"
+echo "   chrome://extensions → Modo de desarrollador → Cargar descomprimida → selecciona esta carpeta"
+echo
+echo "En el popup de la extensión, elige el proveedor “Local (WebGPU, sin red)”."
+echo "La primera traducción tarda unos segundos (carga de modelos); después vuela."

@@ -1,0 +1,210 @@
+/* ============================================================
+   JP Overlay — estilos del recuadro superpuesto
+   ============================================================ */
+
+#jpo-overlay {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483640;
+  pointer-events: none;
+  max-width: 82%;
+  box-sizing: border-box;
+  padding: 10px 18px 8px;
+  border-radius: 12px;
+  background: rgba(8, 10, 14, var(--jpo-bg-opacity, 0.72));
+  backdrop-filter: blur(4px) saturate(1.1);
+  -webkit-backdrop-filter: blur(4px) saturate(1.1);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
+  text-align: center;
+  font-family: "Noto Sans JP", "Yu Gothic", "Hiragino Kaku Gothic ProN",
+    "Meiryo", "MS PGothic", sans-serif;
+  direction: ltr;
+  line-height: 1;
+  transition: opacity 0.15s ease;
+}
+
+#jpo-overlay.jpo-hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* ---------- línea japonesa ---------- */
+#jpo-overlay .jpo-current .jpo-jp {
+  font-size: var(--jpo-font-size, 22px);
+  line-height: 1.6;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- historial de contexto (frases anteriores) ----------
+   Mismo tamaño que la actual; se distingue por el tono AZUL. */
+#jpo-overlay .jpo-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+#jpo-overlay .jpo-history:empty {
+  display: none;
+}
+
+#jpo-overlay .jpo-history .jpo-h-entry {
+  animation: jpo-fade-in 0.25s ease;
+}
+
+#jpo-overlay .jpo-history .jpo-jp {
+  font-size: var(--jpo-font-size, 22px);
+  line-height: 1.6;
+  color: #9cc6ec; /* azul suave */
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+#jpo-overlay .jpo-history .jpo-es {
+  font-size: calc(var(--jpo-font-size, 22px) * 0.62);
+  font-weight: 300;
+  color: #7ba7cc;
+  margin-top: 1px;
+  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- frase siguiente (adelanto) ----------
+   Mismo tamaño; tono GRIS, un punto más apagado que el historial. */
+#jpo-overlay .jpo-next {
+  margin-top: 8px;
+}
+
+#jpo-overlay .jpo-next:empty {
+  display: none;
+}
+
+#jpo-overlay .jpo-next .jpo-jp {
+  font-size: var(--jpo-font-size, 22px);
+  line-height: 1.6;
+  color: #a8aeb5; /* gris claro */
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+#jpo-overlay .jpo-next .jpo-es {
+  font-size: calc(var(--jpo-font-size, 22px) * 0.62);
+  font-weight: 300;
+  color: #8b9096;
+  margin-top: 1px;
+  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+@keyframes jpo-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* tokens con colores por categoría */
+#jpo-overlay .jpo-tok {
+  position: relative;
+  pointer-events: auto;
+  cursor: default;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+/* sin colores (modo monocromo) */
+#jpo-overlay.jpo-nocolors .jpo-current .jpo-tok {
+  color: #fff !important;
+}
+
+#jpo-overlay .jpo-tok-noun     { color: #6db5ff; }  /* sustantivos  → azul  */
+#jpo-overlay .jpo-tok-verb     { color: #ffb35c; }  /* verbos       → naranja */
+#jpo-overlay .jpo-tok-adj      { color: #8ce09e; }  /* adjetivos    → verde */
+#jpo-overlay .jpo-tok-particle { color: #d9a9ff; }  /* partículas   → lila */
+#jpo-overlay .jpo-tok-adverb   { color: #ffe98c; }  /* adverbios    → amarillo */
+#jpo-overlay .jpo-tok-aux      { color: #ff9ec7; }  /* auxiliares   → rosa */
+#jpo-overlay .jpo-tok-conj     { color: #9ee7ff; }  /* conjunciones → cian */
+#jpo-overlay .jpo-tok-interj   { color: #ffd0a3; }
+#jpo-overlay .jpo-tok-sym      { color: #b0b0b0; }  /* símbolos / puntuación */
+#jpo-overlay .jpo-tok-other    { color: #ffffff; }
+
+/* furigana */
+#jpo-overlay ruby rt {
+  font-size: 0.45em;
+  opacity: 0.85;
+  color: inherit;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+/* tooltip al pasar el cursor por un token */
+#jpo-overlay .jpo-tok[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  /* FIX: sin un ancho explícito, el shrink-to-fit del absolute
+     cae al ancho del token (1 kanji) y el texto queda aplastado.
+     max-content respeta el texto real, limitado por max-width. */
+  width: max-content;
+  min-width: 64px;
+  max-width: 360px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: rgba(12, 14, 18, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e8e8e8;
+  font-size: 12px;
+  font-family: system-ui, "Noto Sans JP", sans-serif;
+  white-space: pre-line;
+  text-align: left;
+  line-height: 1.5;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  z-index: 2147483647;
+}
+
+/* ---------- línea de traducción al español ---------- */
+#jpo-overlay .jpo-es {
+  margin-top: 5px;
+  font-size: calc(var(--jpo-font-size, 22px) * 0.62);
+  font-weight: 300;
+  color: #cfcfcf;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+#jpo-overlay .jpo-es.jpo-es-empty {
+  display: none;
+}
+
+/* estado de carga de la traducción */
+#jpo-overlay .jpo-es.jpo-es-loading::after {
+  content: "…";
+  opacity: 0.6;
+}
+
+/* ---------- ocultar los subtítulos nativos del reproductor ----------
+   Solo se activa (html.jpo-hide-subs) cuando hay cues propias
+   (modo API/TTML) y el usuario lo permite. */
+html.jpo-hide-subs .player-timedtext {
+  visibility: hidden !important;
+}
+html.jpo-hide-subs .ytp-subtitles,
+html.jpo-hide-subs .ytp-caption-segment {
+  visibility: hidden !important;
+}

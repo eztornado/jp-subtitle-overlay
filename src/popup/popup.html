@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <h1>JP Overlay</h1>
+    <label class="switch">
+      <input type="checkbox" id="enabled" />
+      <span class="slider"></span>
+    </label>
+  </header>
+
+  <main>
+    <section>
+      <h2>Traducción (ja → es)</h2>
+      <label class="row">
+        <span>Proveedor</span>
+        <select id="provider">
+          <option value="google">Google (sin API key)</option>
+          <option value="local">Local · en la extensión (WebGPU)</option>
+          <option value="deepl">DeepL (API key)</option>
+          <option value="libre">LibreTranslate (self-host)</option>
+        </select>
+      </label>
+      <div class="row" id="row-local" hidden>
+        <span>Motor local</span>
+        <span id="local-status" class="muted">—</span>
+      </div>
+      <label class="row" id="row-deepl" hidden>
+        <span>DeepL API key</span>
+        <input type="password" id="deeplKey" placeholder="xxxxxxxx-...:fx" />
+      </label>
+      <label class="row" id="row-libre" hidden>
+        <span>URL LibreTranslate</span>
+        <input type="url" id="libreUrl" placeholder="http://localhost:5000" />
+      </label>
+      <label class="row" id="row-libre-key" hidden>
+        <span>API key (opcional)</span>
+        <input type="password" id="libreKey" />
+      </label>
+      <div class="row">
+        <button id="test" class="btn">Probar traducción</button>
+        <span id="test-result" class="muted"></span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Recuadro</h2>
+      <label class="row">
+        <span>Tamaño de letra</span>
+        <input type="range" id="fontSize" min="12" max="48" step="1" />
+        <output id="fontSizeOut"></output>
+      </label>
+      <label class="row">
+        <span>Fondo (opacidad)</span>
+        <input type="range" id="bgOpacity" min="0" max="1" step="0.05" />
+        <output id="bgOpacityOut"></output>
+      </label>
+      <label class="row">
+        <span>Altura YouTube (px)</span>
+        <input type="number" id="youtubeBottom" min="10" max="400" step="5" />
+      </label>
+      <label class="row">
+        <span>Altura Netflix (%)</span>
+        <input type="number" id="netflixBottom" min="2" max="45" step="1" />
+      </label>
+      <label class="row">
+        <span>Sincronía con audio</span>
+        <input type="range" id="syncOffsetMs" min="-5000" max="5000" step="50" />
+        <output id="syncOffsetOut"></output>
+      </label>
+      <label class="row">
+        <span>Contexto anterior</span>
+        <select id="historyLines">
+          <option value="0">ninguna</option>
+          <option value="1">1 frase</option>
+          <option value="2">2 frases</option>
+        </select>
+      </label>
+    </section>
+
+    <section>
+      <h2>Aprendizaje</h2>
+      <label class="check"><input type="checkbox" id="colors" /> Colores por tipo de palabra (POS)</label>
+      <label class="check"><input type="checkbox" id="furigana" /> Furigana (lectura sobre los kanji)</label>
+      <label class="check"><input type="checkbox" id="dictEs" /> Diccionario ja→es en el tooltip (JMdict)</label>
+      <label class="check"><input type="checkbox" id="showEs" /> Mostrar traducción al español</label>
+      <label class="check"><input type="checkbox" id="hideNativeSubs" /> Ocultar los subtítulos originales del reproductor (cuando hay pista propia)</label>
+      <label class="check"><input type="checkbox" id="showNext" /> Mostrar la frase siguiente (adelanto, gris)</label>
+    </section>
+
+    <section class="danger">
+      <h2>Mantenimiento</h2>
+      <div class="row">
+        <button id="clear" class="btn">Vaciar caché de traducciones</button>
+        <span id="clear-result" class="muted"></span>
+      </div>
+    </section>
+
+    <p class="foot">
+      Netflix se autocalibra solo; usa “Sincronía con audio” para YouTube o
+      ajuste fino. Pasa el cursor por una palabra para ver lectura, tipo de
+      palabra y significado. Diccionario: JMdict (EDRDG).
+    </p>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>
