@@ -50,15 +50,25 @@ function setStatus(patch) {
   } catch (e) {}
 }
 
-// opciones de generación anti-repetición / anti-atasco
+// opciones de generación anti-repetición / anti-atasco.
+// Coste acotado: con contexto menos beams y menos tokens (Kody: el
+// decoder multiplica ×4–8 con beams altos + bloques largos)
 function genOpts(kind, ctxLen) {
-  const beams = deviceType === "webgpu" ? 4 : 1;
   const base = {
-    max_new_tokens: 96 + 48 * (ctxLen || 0),
     repetition_penalty: 1.15,
     no_repeat_ngram_size: 4,
   };
-  if (kind === "nllb") base.num_beams = beams;
+  if (kind === "nllb") {
+    if (ctxLen) {
+      base.num_beams = deviceType === "webgpu" ? 2 : 1;
+      base.max_new_tokens = 128;
+    } else {
+      base.num_beams = deviceType === "webgpu" ? 4 : 1;
+      base.max_new_tokens = 96;
+    }
+  } else {
+    base.max_new_tokens = 96;
+  }
   return base;
 }
 
@@ -68,13 +78,17 @@ function pick(o) {
   return o.translation_text ?? o.text ?? "";
 }
 
-// extrae la última oración (para traducción con contexto previo)
-function lastSentence(s) {
-  const parts = String(s)
+// extrae la traducción de la última oración de un bloque con contexto.
+// Si la puntuación no permite separar con fiabilidad (NLLB a veces
+// concatena), devolvemos el bloque COMPLETO: preferimos texto de más
+// a perder la frase objetivo.
+function extractWithCtx(fullTranslation, ctxLen) {
+  const parts = String(fullTranslation)
     .trim()
     .split(/(?<=[.!?。！？…])\s*/)
     .filter(Boolean);
-  return parts.length ? parts[parts.length - 1] : String(s).trim();
+  if (parts.length >= ctxLen + 1) return parts[parts.length - 1];
+  return String(fullTranslation).trim();
 }
 
 async function detectDevice() {
@@ -105,7 +119,7 @@ async function translateTexts(texts, target, ctx) {
       ...genOpts("nllb", useCtx ? ctx.length : 0),
     });
     let res = out.map(pick);
-    if (useCtx) res = res.map(lastSentence);
+    if (useCtx) res = res.map((s) => extractWithCtx(s, ctx.length));
     return res;
   }
 
