@@ -220,6 +220,7 @@ async function translateTexts(P, texts, target, ctx) {
     });
     let res = out.map(pick);
     if (useCtx) res = res.map((s) => extractWithCtx(s, ctx.length));
+    offlog("nllb → " + JSON.stringify(res.map((t) => String(t).slice(0, 50))));
     return res;
   }
 
@@ -227,7 +228,9 @@ async function translateTexts(P, texts, target, ctx) {
   const mid = await P.ja2en(texts, genOpts("opus", 0));
   if ((target || "es") === "en") return mid.map(pick);
   const out = await P.en2es(mid.map(pick), genOpts("opus", 0));
-  return out.map(pick);
+  const fin = out.map(pick);
+  offlog("opus → " + JSON.stringify(fin.map((t) => String(t).slice(0, 50))));
+  return fin;
 }
 
 async function runJobs() {
