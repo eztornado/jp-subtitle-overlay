@@ -74,6 +74,10 @@ from [EDRDG](http://www.edrdg.org/) and recompile with
 4. Everything is configurable in the popup: font size, colors, furigana,
    context lines, translation provider, audio sync…
 
+> 💡 **Tip**: for “Audio sync”, **+2800 ms** is a good starting point that
+> usually compensates the pipeline lag (Netflix self-calibrates; the
+> manual offset applies on both sites).
+
 ### Translation providers
 
 - **Local (recommended)** — the engine runs INSIDE the extension in an

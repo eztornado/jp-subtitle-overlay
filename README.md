@@ -74,6 +74,10 @@ más reciente de [EDRDG](http://www.edrdg.org/) y recompila con
 4. Configura todo desde el popup: tamaño, colores, furigana, contexto,
    proveedor de traducción, sincronía con el audio…
 
+> 💡 **Sugerencia**: en «Sincronía con audio», un valor de **+2800 ms**
+> suele compensar bien el desfase del pipeline como punto de partida
+> (Netflix se autocalibra solo; el ajuste manual aplica en ambos sitios).
+
 ### Proveedores de traducción
 
 - **Local (recomendado)** — el motor corre DENTRO de la extensión en un
