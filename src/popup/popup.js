@@ -214,6 +214,10 @@ $("diag").addEventListener("click", async () => {
   const lines = [];
   const put = (s) => { lines.push(s); out.textContent = lines.join("\n"); };
 
+  const got = await chrome.storage.local.get([
+    "jpo:settings", "jpo:local-status", "jpo:nllbGpuFailed", "jpo:tab-status",
+  ]);
+
   // 0) estado publicado por la PESTAÑA del vídeo (content script)
   const tab = got["jpo:tab-status"];
   if (tab) {
@@ -229,7 +233,6 @@ $("diag").addEventListener("click", async () => {
   }
 
   // 1) ajustes
-  const got = await chrome.storage.local.get(["jpo:settings", "jpo:local-status", "jpo:nllbGpuFailed"]);
   const s = got["jpo:settings"] || {};
   put("1) ajustes: provider=" + (s.provider || "(default google)") +
       " · modelo=" + (s.localModel || "(default opus)") +
