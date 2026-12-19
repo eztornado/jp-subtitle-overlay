@@ -299,5 +299,23 @@
       }
       pump();
     },
+
+    /** Arranque ansioso del MOTOR: carga NLLB/opus en el offscreen en
+     *  cuanto hay vídeo con proveedor local — sin esperar a la primera
+     *  frase. La frase trivial solo dispara requestEngine; su resultado
+     *  se cachea. */
+    async warmEngine() {
+      const fields = msgFields();
+      if ((fields.provider || "google").toLowerCase() !== "local") return;
+      const engine = await localEngineName(fields);
+      askLocal(
+        ["おはようございます。"],
+        fields.target,
+        engine,
+        null,
+        330000,
+        false
+      ).catch(() => {});
+    },
   };
 })();

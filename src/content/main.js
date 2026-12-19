@@ -104,6 +104,7 @@
       }
 
       applySettings();
+      maybeWarmEngine();
       if (settings.enabled && currentKey) renderCue(currentKey);
       if (!settings.enabled) setOverlayVisible(false);
     });
@@ -496,9 +497,19 @@
   };
 
   // ---------- arranque ----------
+  // arranque ansioso del motor local: en cuanto hay vídeo con
+  // proveedor local, NLLB/opus se carga en segundo plano (60-150 s)
+  // para que la primera frase real ya salga traducida al instante
+  function maybeWarmEngine() {
+    if (settings.enabled && (settings.provider || "google").toLowerCase() === "local") {
+      JPO.translator?.warmEngine?.();
+    }
+  }
+
   async function init() {
     await loadSettings();
     ensureOverlay();
+    maybeWarmEngine();
 
     // tokenizador en segundo plano (no bloquea; builtin mientras carga)
     JPO.tokenizer.init().then(() => {
