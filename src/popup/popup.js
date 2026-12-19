@@ -5,6 +5,7 @@ const DEFAULTS = {
   provider: "google",
   targetLang: "es",
   localModel: "opus",
+  nllbGpu: true,
   deeplKey: "",
   libreUrl: "http://localhost:5000",
   libreKey: "",
@@ -33,6 +34,7 @@ async function load() {
   $("provider").value = settings.provider;
   $("targetLang").value = settings.targetLang || "es";
   $("localModel").value = settings.localModel || "opus";
+  $("nllbGpu").checked = settings.nllbGpu !== false;
   $("deeplKey").value = settings.deeplKey;
   $("libreUrl").value = settings.libreUrl;
   $("libreKey").value = settings.libreKey;
@@ -64,6 +66,8 @@ function updateProviderRows() {
   $("row-libre-key").hidden = p !== "libre";
   $("row-local").hidden = p !== "local";
   $("row-local-model").hidden = p !== "local";
+  const isNllb = $("localModel").value === "nllb";
+  $("row-nllb-gpu").hidden = p !== "local" || !isNllb;
 }
 
 // estado del motor local (lo publica el offscreen document)
@@ -111,6 +115,7 @@ async function save() {
     provider: $("provider").value,
     targetLang: $("targetLang").value || "es",
     localModel: $("localModel").value || "opus",
+    nllbGpu: $("nllbGpu").checked,
     deeplKey: $("deeplKey").value.trim(),
     libreUrl: $("libreUrl").value.trim(),
     libreKey: $("libreKey").value.trim(),
@@ -143,7 +148,7 @@ function debouncedSave() {
 }
 
 for (const id of [
-  "enabled", "provider", "targetLang", "localModel", "deeplKey", "libreUrl", "libreKey",
+  "enabled", "provider", "targetLang", "localModel", "nllbGpu", "deeplKey", "libreUrl", "libreKey",
   "fontSize", "bgOpacity", "youtubeBottom", "netflixBottom", "syncOffsetMs",
   "historyLines", "showNext",
   "colors", "furigana", "dictEs", "showEs", "hideNativeSubs",
@@ -152,6 +157,11 @@ for (const id of [
   el.addEventListener("change", async () => {
     await save();
     updateProviderRows();
+    // al tocar la casilla GPU se limpia el flag de fallos: vuelve a
+    // intentarlo en GPU la próxima vez
+    if (id === "nllbGpu") {
+      await chrome.storage.local.remove("jpo:nllbGpuFailed");
+    }
   });
   if (
     el instanceof HTMLInputElement &&
@@ -185,6 +195,7 @@ $("test").addEventListener("click", async () => {
       text: "猫が寝転がって日向ぼっこをしている。",
       target: settings.targetLang || "es",
       localModel: settings.localModel || "opus",
+      patient: true, // espera la carga inicial del motor (hasta 3 min)
       provider: settings.provider,
       deeplKey: settings.deeplKey,
       libreUrl: settings.libreUrl,
@@ -193,6 +204,112 @@ $("test").addEventListener("click", async () => {
     out.textContent = resp && resp.ok ? "✔ " + resp.text : "✖ " + (resp && resp.error);
   } catch (e) {
     out.textContent = "✖ " + (e?.message || e);
+  }
+});
+
+// diagnóstico eslabón a eslabón: ajustes → offscreen → puerto → motor
+$("diag").addEventListener("click", async () => {
+  const out = $("diag-out");
+  out.hidden = false;
+  const lines = [];
+  const put = (s) => { lines.push(s); out.textContent = lines.join("\n"); };
+
+  const got = await chrome.storage.local.get([
+    "jpo:settings", "jpo:local-status", "jpo:nllbGpuFailed", "jpo:tab-status",
+  ]);
+
+  // 0) estado publicado por la PESTAÑA del vídeo (content script)
+  const tab = got["jpo:tab-status"];
+  if (tab) {
+    const age = Math.round((Date.now() - (tab.ts || 0)) / 1000);
+    put("0) pestaña: provider=" + tab.provider + " · modelo=" + tab.model +
+        " · cues=" + tab.cues + " · frase='" + (tab.current || "—") + "'" +
+        " · hace " + age + " s" +
+        (tab.invalidated ? " · ⚠ HUÉRFANA (recarga la pestaña con F5)" : "") +
+        (tab.lastError ? " · ⚠ último error: " + tab.lastError : ""));
+    if (age > 60) put("   (sin actividad hace " + age + " s: ¿el vídeo está en pausa o sin subtítulos?)");
+  } else {
+    put("0) pestaña: SIN ESTADO — el content script del vídeo no se ha ejecutado o es de una versión antigua → recarga la pestaña con F5");
+  }
+
+  // 1) ajustes
+  const s = got["jpo:settings"] || {};
+  put("1) ajustes: provider=" + (s.provider || "(default google)") +
+      " · modelo=" + (s.localModel || "(default opus)") +
+      " · idioma=" + (s.targetLang || "es") +
+      " · nllbGpu=" + (s.nllbGpu !== false));
+
+  // 2) offscreen document
+  let hasOff = "?";
+  try { hasOff = String(await chrome.offscreen.hasDocument()); } catch (e) { hasOff = "ERR " + e.message; }
+  put("2) offscreen document: " + hasOff);
+
+  // 3) estado publicado por el motor
+  const st = got["jpo:local-status"];
+  put("3) estado motor: " + (st ? st.state + (st.engine ? " (" + st.engine + ")" : "") + (st.pct ? " " + st.pct + "%" : "") + (st.error ? " ⚠ " + st.error : "") : "NUNHA publicó nada — el offscreen no llegó a arrancar"));
+  if (got["jpo:nllbGpuFailed"]) put("   ⚠ NLLB-GPU falló antes → ahora WASM (marca la casilla para reintentar GPU)");
+
+  // 4) puerto directo popup → offscreen (salta el service worker)
+  const tryPort = async (tag) => {
+    const t = Date.now();
+    const port = chrome.runtime.connect({ name: "jpo-local" });
+    const resp = await new Promise((resolve) => {
+      const id = "diag-" + tag + "-" + Date.now();
+      const onMsg = (m) => {
+        if (m && m.id === id) { port.onMessage.removeListener(onMsg); resolve(m); }
+      };
+      port.onMessage.addListener(onMsg);
+      port.postMessage({
+        id, texts: ["今日 は 良い 天気 ですね。"],
+        target: s.targetLang || "es",
+        engine: (s.localModel || "opus") === "nllb" && s.nllbGpu !== false && !got["jpo:nllbGpuFailed"] ? "nllb-gpu" : (s.localModel || "opus"),
+        urgent: true,
+      });
+      setTimeout(() => { port.onMessage.removeListener(onMsg); resolve({ ok: false, error: "sin respuesta en 30 s" }); }, 30000);
+    });
+    const secs = ((Date.now() - t) / 1000).toFixed(1);
+    try { port.disconnect(); } catch (e) {}
+    return { resp, secs };
+  };
+
+  put("4) probando puerto directo al motor (≈30 s la 1ª vez)…");
+  let diagPortOk = false;
+  try {
+    const { resp, secs } = await tryPort("a");
+    if (resp.ok) {
+      diagPortOk = true;
+      put("4) ✔ motor respondió en " + secs + " s → " + (resp.texts && resp.texts[0]));
+    } else {
+      put("4) ✖ " + (resp.error || "sin respuesta") + " — recreando el offscreen y reintentando…");
+      const rec = await chrome.runtime.sendMessage({ type: "jpo:offscreen-recreate" });
+      put("   recreación: " + (rec && rec.ok ? "OK" : "✖ " + (rec && rec.error)));
+      const { resp: resp2, secs: secs2 } = await tryPort("b");
+      if (resp2.ok) {
+        diagPortOk = true;
+        put("4b) ✔ tras recrear: respondió en " + secs2 + " s → " + (resp2.texts && resp2.texts[0]));
+      } else put("4b) ✖ tras recrear: " + (resp2.error || "sin respuesta"));
+    }
+  } catch (e) {
+    put("4) ✖ puerto: " + (e?.message || e));
+  }
+
+  // 5) conclusión
+  const st2 = (await chrome.storage.local.get("jpo:local-status"))["jpo:local-status"];
+  if (diagPortOk) {
+    put("5) ✔ EL MOTOR FUNCIONA (tradujo por puerto)" +
+        (/^ready/.test(st2 && st2.state) ? "" : " · nota: el estado publicado en storage está desfasado ('" + ((st2 && st2.state) || "nada") + "') — es solo informativo") +
+        " → si el vídeo sigue sin traducir, pulsa F5 en esa pestaña");
+  } else if (st2 && /^ready/.test(st2.state)) {
+    put("5) ✔ motor 'ready' según storage pero el puerto no respondió → recarga la extensión (↻) y relanza el diagnóstico");
+  } else {
+    put("5) el motor no llegó a 'ready' — revisa las líneas 0/3/4 de arriba");
+  }
+
+  // 6) traza de los dos lados (SW y offscreen)
+  const lg = (await chrome.storage.local.get("jpo:sw-log"))["jpo:sw-log"];
+  if (lg && lg.length) {
+    put("6) traza (últimas 10 líneas):");
+    lg.slice(-10).forEach((l) => put("   " + l));
   }
 });
 

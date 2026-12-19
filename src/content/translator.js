@@ -1,19 +1,26 @@
 /* ============================================================
-   JP Overlay — traductor con precarga (delega en el service worker)
-   · translate(text): petición urgente para la frase ACTUAL.
-   · warm(texts[]):   precarga por adelantado de las frases
-     siguientes, agrupadas en UNA petición batch — así el overlay
-     sigue el ritmo del vídeo (la traducción ya está hecha cuando
-     llega la frase). Drena en segundo lugar, una batch en vuelo.
+   JP Overlay — traductor
+   · RUTA LOCAL: el content script habla DIRECTO con el motor
+     (offscreen document) por puerto propio. El SW solo se usa para
+     garantizar que el offscreen existe (respuesta inmediata) — así
+     ningún job depende de la vida efímera del SW de MV3.
+   · RUTA RED (google/deepl/libre): delega en el SW (respuestas
+     rápidas) con reintentos.
+   · warm(): precarga por adelantado en batches.
    ============================================================ */
 (() => {
   const JPO = (window.JPO = window.JPO || { providers: {} });
 
-  const mem = new Map(); // caché de sesión: texto → { lang, tr }
-  const pending = new Set(); // en cola para la siguiente batch
-  const retries = new Map(); // texto → reintentos consumidos
+  const mem = new Map(); // texto → { lang, tr }
+  const pending = new Set();
+  const retries = new Map();
   let inFlight = false;
-  let urgentBusy = false; // hay una traducción de la frase ACTUAL en vuelo
+  let urgentBusy = false;
+
+  // ---- puerto directo al motor local (el content vive con la pestaña) ----
+  let localPort = null;
+  let localSeq = 0;
+  let gpuHangs = 0; // cuelgues consecutivos con NLLB-GPU → fusible
 
   function msgFields() {
     const s = JPO.settings || {};
@@ -21,113 +28,276 @@
       provider: s.provider || "google",
       target: s.targetLang || "es",
       localModel: s.localModel || "opus",
+      nllbGpu: s.nllbGpu !== false,
       deeplKey: s.deeplKey || "",
       libreUrl: s.libreUrl || "",
       libreKey: s.libreKey || "",
     };
   }
 
-  async function askSW(text, ctx) {
-    const resp = await chrome.runtime.sendMessage({
-      type: "jpo:translate",
-      text,
-      ctx: Array.isArray(ctx) ? ctx.slice(-2) : undefined,
-      ...msgFields(),
+  function localEngineName(fields) {
+    if ((fields.localModel || "opus") !== "nllb") return "opus";
+    if (fields.nllbGpu === false) return "nllb";
+    // fusible: si la GPU crasheó antes, no reintentarla en esta sesión
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get("jpo:nllbGpuFailed", (o) => {
+          resolve(o && o["jpo:nllbGpuFailed"] ? "nllb" : "nllb-gpu");
+        });
+      } catch (e) {
+        resolve("nllb-gpu");
+      }
     });
-    if (resp && resp.ok) return resp.text || "";
-    JPO.log?.("traducción fallida: " + (resp && resp.error));
-    return "";
+  }
+
+  // pide al SW que garantice el offscreen (ping/zombi-curación incluidos)
+  // — respuesta INMEDIATA, sin promesas largas pendientes en el SW
+  function ensureOffscreenViaSW() {
+    return chrome.runtime
+      .sendMessage({ type: "jpo:ensure-offscreen" })
+      .catch(() => null);
+  }
+
+  function askLocal(texts, target, engine, ctx, timeoutMs, urgent) {
+    return new Promise(async (resolve) => {
+      let settled = false;
+      let on = null;
+      let timer = 0;
+      const done = (v) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (on && localPort) {
+          try { localPort.onMessage.removeListener(on); } catch (e) {}
+        }
+        resolve(v);
+      };
+      timer = setTimeout(() => {
+        // el documento se colgó (p. ej. compilación WebGPU eterna):
+        // rompemos nuestro puerto y pedimos al SW que cure el zombi;
+        // 2 cuelgues seguidos con GPU → fusible a WASM persistente
+        if (on && localPort) {
+          try { localPort.onMessage.removeListener(on); } catch (e) {}
+        }
+        try { localPort && localPort.disconnect(); } catch (e) {}
+        localPort = null;
+        if (engine === "nllb-gpu") {
+          gpuHangs++;
+          if (gpuHangs >= 2) {
+            try {
+              chrome.storage.local.set({ "jpo:nllbGpuFailed": true });
+            } catch (e) {}
+          }
+        }
+        try {
+          chrome.runtime.sendMessage({ type: "jpo:offscreen-recreate" }).catch(() => {});
+        } catch (e) {}
+        done({ ok: false, error: "motor colgado (timeout " + Math.round(timeoutMs / 1000) + " s) — offscreen recreado" });
+      }, timeoutMs);
+      try {
+        await ensureOffscreenViaSW();
+        if (!localPort) {
+          localPort = chrome.runtime.connect({ name: "jpo-local" });
+          localPort.onDisconnect.addListener(() => {
+            localPort = null;
+            done({ ok: false, error: "motor local desconectado" });
+          });
+        }
+        const id = "c" + ++localSeq;
+        on = (m) => {
+          if (m && m.id === id) {
+            gpuHangs = 0;
+            done(m);
+          }
+        };
+        localPort.onMessage.addListener(on);
+        localPort.postMessage({
+          id,
+          texts,
+          target,
+          engine,
+          ctx: Array.isArray(ctx) ? ctx.slice(-2) : null,
+          urgent: !!urgent,
+        });
+      } catch (e) {
+        done({ ok: false, error: String(e?.message || e) });
+      }
+    });
+  }
+
+  // ---- ruta de red (SW, respuestas rápidas) ----
+  async function askSW(fields, text, ctx) {
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: "jpo:translate",
+        text,
+        ctx: Array.isArray(ctx) ? ctx.slice(-2) : undefined,
+        ...fields,
+      });
+      if (resp && resp.ok) return resp.text || "";
+      JPO.log?.("traducción fallida: " + (resp && resp.error));
+      JPO.lastTranslateError = String((resp && resp.error) || "").slice(0, 120);
+      return "";
+    } catch (e) {
+      const msg = String(e?.message || e);
+      if (/invalidated|receiving end/i.test(msg)) {
+        JPO.invalidated = true;
+        JPO.lastTranslateError = "pestaña huérfana — recarga (F5)";
+      } else {
+        JPO.lastTranslateError = msg.slice(0, 120);
+      }
+      return "";
+    }
   }
 
   async function pump() {
-    // la frase ACTUAL tiene prioridad absoluta: no lanzar la precarga
-    // mientras aquella esté en vuelo (evita que una batch de 8 frases
-    // bloquee la visible en servidores que procesan en serie)
     if (inFlight || urgentBusy || pending.size === 0) return;
     inFlight = true;
     const texts = [...pending];
     pending.clear();
-    const fields = msgFields(); // target vigente al lanzar la batch
-    let aborted = false;
+    const fields = msgFields();
     try {
-      const resp = await chrome.runtime.sendMessage({
-        type: "jpo:translate-batch",
-        texts,
-        ...fields,
-      });
-      if (resp && resp.ok && Array.isArray(resp.texts)) {
-        resp.texts.forEach((tr, i) => {
-          if (tr) {
-            mem.set(texts[i], { lang: fields.target, tr });
-            retries.delete(texts[i]);
-          }
-        });
+      if ((fields.provider || "google").toLowerCase() === "local") {
+        const engine = await localEngineName(fields);
+        const resp = await askLocal(
+          texts,
+          fields.target,
+          engine,
+          null,
+          180000,
+          false
+        );
+        if (resp && resp.ok && Array.isArray(resp.texts)) {
+          resp.texts.forEach((tr, i) => {
+            if (tr) {
+              mem.set(texts[i], { lang: fields.target, tr });
+              retries.delete(texts[i]);
+            }
+          });
+        } else {
+          JPO.log?.("batch local fallida: " + (resp && resp.error));
+        }
       } else {
-        aborted = /abor/i.test(String(resp && resp.error));
-        JPO.log?.("batch fallida: " + (resp && resp.error));
+        const resp = await chrome.runtime.sendMessage({
+          type: "jpo:translate-batch",
+          texts,
+          ...fields,
+        });
+        if (resp && resp.ok && Array.isArray(resp.texts)) {
+          resp.texts.forEach((tr, i) => {
+            if (tr) {
+              mem.set(texts[i], { lang: fields.target, tr });
+              retries.delete(texts[i]);
+            }
+          });
+        } else {
+          JPO.log?.("batch fallida: " + (resp && resp.error));
+        }
       }
     } catch (e) {
-      aborted = /abor/i.test(String(e && e.message));
       JPO.log?.("batch fallida: " + (e?.message || e));
     }
     inFlight = false;
-
-    // si la batch fue abortada (prioridad de la frase visible) o falló,
-    // re-encolar lo no traducido; el abort no consume reintentos
     for (const t of texts) {
       if (mem.has(t)) continue;
-      if (aborted) {
+      const r = (retries.get(t) || 0) + 1;
+      if (r <= 2) {
+        retries.set(t, r);
         pending.add(t);
-      } else {
-        const r = (retries.get(t) || 0) + 1;
-        if (r <= 2) {
-          retries.set(t, r);
-          pending.add(t);
-        }
       }
     }
-    if (pending.size) pump(); // drenar lo acumulado mientras volaba
+    if (pending.size) pump();
   }
 
   JPO.translator = {
-    /** Urgente: para la frase que se está mostrando AHORA.
-     *  ctx: hasta 2 frases previas — el motor local las usa como
-     *  contexto para desambiguar la traducción. */
+    /** Urgente: frase visible AHORA. Ruta local directa al motor. */
     async translate(text, ctx) {
       if (!text) return "";
       const fields = msgFields();
       const hit = mem.get(text);
       if (hit && hit.lang === fields.target) return hit.tr;
+
+      // local: puerto directo (los timeouts viven en la pestaña);
+      // reintenta 1 vez — tras un cuelgue el offscreen se ha recreado
+      if ((fields.provider || "google").toLowerCase() === "local") {
+        urgentBusy = true;
+        try {
+          const engine = await localEngineName(fields);
+          let resp = await askLocal(
+            [text],
+            fields.target,
+            engine,
+            ctx,
+            150000,
+            true
+          );
+          if (!(resp && resp.ok)) {
+            // 2º intento contra el offscreen ya recreado/curado
+            resp = await askLocal(
+              [text],
+              fields.target,
+              engine,
+              ctx,
+              120000,
+              true
+            );
+          }
+          const out =
+            resp && resp.ok && resp.texts && resp.texts[0] ? resp.texts[0] : "";
+          if (!out) {
+            JPO.lastTranslateError = String(
+              (resp && resp.error) || "sin respuesta"
+            ).slice(0, 120);
+          }
+          if (out) {
+            mem.set(text, { lang: fields.target, tr: out });
+            pending.delete(text);
+            if (mem.size > 600) mem.delete(mem.keys().next().value);
+          }
+          return out;
+        } finally {
+          urgentBusy = false;
+          if (pending.size) pump();
+        }
+      }
+
+      // red: SW con reintentos
       urgentBusy = true;
       try {
-        const out = await askSW(text, ctx);
+        let out = "";
+        for (let attempt = 0; attempt < 3 && !out; attempt++) {
+          if (attempt) {
+            await new Promise((r) => setTimeout(r, 3000 * attempt));
+            if (!chrome.runtime?.id) break;
+          }
+          out = await askSW(fields, text, ctx);
+        }
         if (out) {
           mem.set(text, { lang: fields.target, tr: out });
-          pending.delete(text); // ya resuelta, no la re-pida la batch
+          pending.delete(text);
           if (mem.size > 600) mem.delete(mem.keys().next().value);
         }
         return out;
       } finally {
         urgentBusy = false;
-        if (pending.size) pump(); // ahora sí, drena la precarga
+        if (pending.size) pump();
       }
     },
 
-    /** Traducción ya resuelta en caché de sesión (o undefined). */
     cached(text) {
       const target = (JPO.settings || {}).targetLang || "es";
       const hit = mem.get(text);
       return hit && hit.lang === target ? hit.tr : undefined;
     },
 
-    /** Vacía la caché de sesión (p. ej. al cambiar el idioma destino). */
     reset() {
       mem.clear();
       pending.clear();
       retries.clear();
+      try { localPort && localPort.disconnect(); } catch (e) {}
+      localPort = null;
     },
 
-    /** Precarga: frases futuras en una sola petición batch. */
     warm(texts) {
       if (!Array.isArray(texts)) return;
       for (const t of texts) {

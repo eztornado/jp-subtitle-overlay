@@ -177,11 +177,25 @@ async function doTranslateBatch(msg, signal) {
         case "local": {
           // localTranslate responde {ok, texts|error}: comprueba el
           // contrato y propaga el error (nada de "" como traducción)
+          // El test manual del popup es "patient": espera la carga
+          // inicial completa del motor (hasta 3 min)
+          // NLLB-GPU: solo si el usuario lo tiene activo y no ha
+          // crasheado antes (jpo:nllbGpuFailed lo desactiva igual que
+          // desmarcar la casilla en el popup)
+          let engine = (msg.localModel || "opus") === "nllb" ? "nllb" : "opus";
+          if (engine === "nllb" && msg.nllbGpu !== false) {
+            const f = await chrome.storage.local.get("jpo:nllbGpuFailed");
+            if (!f["jpo:nllbGpuFailed"]) engine = "nllb-gpu";
+          }
           const resp = await localTranslate(
             fresh,
             !!msg.urgent,
             msg.target,
-            Array.isArray(msg.ctx) ? msg.ctx.slice(-2) : null
+            Array.isArray(msg.ctx) ? msg.ctx.slice(-2) : null,
+            // vídeo: 90 s — la primera carga de NLLB en GPU puede
+            // tardar; el hold + historial absorben la espera
+            msg.patient ? 180000 : 90000,
+            engine
           );
           if (!resp || !resp.ok || !Array.isArray(resp.texts)) {
             throw new Error(
@@ -311,51 +325,190 @@ chrome.webRequest.onHeadersReceived.addListener(
 let localPort = null;
 let localSeq = 0;
 
-async function ensureOffscreen() {
-  try {
-    const has = await chrome.offscreen.hasDocument();
-    if (has) return;
-  } catch (e) {}
-  try {
-    await chrome.offscreen.createDocument({
+function withTimeout(p, ms) {
+  return Promise.race([
+    p,
+    new Promise((_, rej) =>
+      setTimeout(() => rej(new Error("timeout (" + ms + " ms)")), ms)
+    ),
+  ]);
+}
+
+async function createOffscreenDoc() {
+  await withTimeout(
+    chrome.offscreen.createDocument({
       url: "src/offscreen/offscreen.html",
       reasons: ["BLOBS"],
       justification:
         "Motor de traducción local (transformers.js + WebGPU) para JP Overlay",
-    });
+    }),
+    15000
+  );
+}
+
+// sondeo de vida: un offscreen zombi (documento abierto con un module
+// muerto de una versión anterior) no contesta al ping → se destruye y
+// se crea uno nuevo. Sin esto, sobrevive a los ↻ y traga los jobs.
+function probeOffscreenAlive() {
+  return new Promise((resolve) => {
+    let port;
+    try {
+      port = chrome.runtime.connect({ name: "jpo-local" });
+    } catch (e) {
+      resolve(false);
+      return;
+    }
+    const id = "probe-" + ++localSeq;
+    const done = (ok) => {
+      clearTimeout(t);
+      try {
+        port.onMessage.removeListener(on);
+        port.disconnect();
+      } catch (e) {}
+      resolve(ok);
+    };
+    const t = setTimeout(() => done(false), 3000);
+    const on = (m) => {
+      if (m && m.id === id && m.pong) done(true);
+    };
+    port.onMessage.addListener(on);
+    port.postMessage({ id, ping: true });
+  });
+}
+
+async function ensureOffscreen() {
+  let has = false;
+  try {
+    has = await withTimeout(chrome.offscreen.hasDocument(), 10000);
   } catch (e) {
-    /* ya existe: */
+    JPOlog("offscreen.hasDocument: " + (e?.message || e));
+  }
+  if (!has) {
+    try {
+      await createOffscreenDoc();
+    } catch (e) {
+      JPOlog("offscreen.createDocument: " + (e?.message || e));
+    }
+    return;
+  }
+  // existe: ¿está vivo?
+  const alive = await probeOffscreenAlive();
+  if (!alive) {
+    // GUARDA: un documento recién creado (<20 s) aún arrancando puede
+    // no contestar al ping — no es zombi; darle tiempo
+    let recent = false;
+    try {
+      const got = await chrome.storage.local.get("jpo:lastCreate");
+      recent = Date.now() - (got["jpo:lastCreate"] || 0) < 20000;
+    } catch (e) {}
+    if (recent) {
+      JPOlog("offscreen sin pong pero recién creado — se le da tiempo");
+      return;
+    }
+    JPOlog("offscreen ZOMBI detectado — recreando");
+    try {
+      await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
+    } catch (e) {}
+    try {
+      await withTimeout(chrome.offscreen.closeDocument(), 5000);
+    } catch (e) {}
+    try {
+      await createOffscreenDoc();
+    } catch (e) {
+      JPOlog("offscreen recreación: " + (e?.message || e));
+    }
   }
 }
 
-function localTranslate(texts, urgent, target, ctx) {
+// traza persistente y estado del motor: legibles desde el
+// diagnóstico y directamente del perfil del navegador
+async function swlog(s) {
+  try {
+    const got = await chrome.storage.local.get("jpo:sw-log");
+    const log = (got["jpo:sw-log"] || []).slice(-60);
+    log.push(new Date().toISOString().slice(11, 19) + " SW  " + s);
+    await chrome.storage.local.set({ "jpo:sw-log": log });
+  } catch (e) {}
+}
+
+async function persistLocalStatus(patch) {
+  try {
+    const got = await chrome.storage.local.get("jpo:local-status");
+    await chrome.storage.local.set({
+      "jpo:local-status": {
+        ...(got["jpo:local-status"] || {}),
+        ...patch,
+        ts: Date.now(),
+      },
+    });
+  } catch (e) {}
+}
+
+function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
+  swlog("job " + String(texts[0]).slice(0, 12) + " engine=" + engine + " t=" + (timeoutMs || 45000));
   return new Promise(async (resolve) => {
     let settled = false;
     let onMsg = null;
     let timer = 0;
+    // keepAlive: los timers NO mantienen vivo al SW de MV3 y puede
+    // morir a mitad del job — causa raíz del '…' eterno del vídeo
+    const keepAlive = setInterval(
+      () => chrome.runtime.getPlatformInfo(() => {}),
+      20000
+    );
     const done = (v) => {
       if (settled) return;
       settled = true;
+      clearInterval(keepAlive);
       if (timer) clearTimeout(timer);
+      swlog(v && v.ok ? "resp OK" : "resp ✖ " + String(v && v.error).slice(0, 80));
       resolve(v);
     };
+    // el armado del offscreen también puede colgarse: margen total
+    // antes del timeout duro del job
     try {
       await ensureOffscreen();
       if (!localPort) {
         localPort = chrome.runtime.connect({ name: "jpo-local" });
         localPort.onDisconnect.addListener(() => {
           localPort = null;
+          markNllbGpuFailure("offscreen desconectado");
           done({ ok: false, error: "motor local desconectado" });
         });
       }
       const port = localPort;
       const id = ++localSeq;
-      // timeout duro: un offscreen mudo nunca cuelga la promesa
-      // (y el listener se libera siempre, sin fugas en el port)
-      timer = setTimeout(() => {
+      // timeout dinámico: si el motor aún no está 'ready', el primer
+      // job espera la carga completa (hasta 3 min); ya caliente, 90 s
+      let tmo = timeoutMs || 45000;
+      try {
+        const got = await chrome.storage.local.get("jpo:local-status");
+        const st = got["jpo:local-status"];
+        if (st && !/^ready/.test(st.state)) tmo = Math.max(tmo, 180000);
+      } catch (e) {}
+      timer = setTimeout(async () => {
         if (onMsg) port.onMessage.removeListener(onMsg);
-        done({ ok: false, error: "motor local sin respuesta (timeout 30 s)" });
-      }, 30000);
+        let detail = "";
+        try {
+          const got2 = await chrome.storage.local.get("jpo:local-status");
+          const st = got2["jpo:local-status"];
+          if (st && st.state) {
+            detail =
+              " — motor: " +
+              st.state +
+              (st.pct ? " " + st.pct + "%" : "") +
+              (st.file ? " · " + String(st.file).split("/").pop() : "") +
+              (st.error ? " (" + st.error + ")" : "");
+          }
+        } catch (e) {}
+        done({
+          ok: false,
+          error:
+            "motor local sin respuesta (timeout " +
+            Math.round(tmo / 1000) +
+            " s)" + detail,
+        });
+      }, tmo);
       onMsg = (resp) => {
         if (resp && resp.id === id) {
           port.onMessage.removeListener(onMsg);
@@ -363,7 +516,14 @@ function localTranslate(texts, urgent, target, ctx) {
         }
       };
       port.onMessage.addListener(onMsg);
-      port.postMessage({ id, texts, urgent, target, ctx });
+      port.postMessage({
+        id,
+        texts,
+        urgent,
+        target,
+        ctx,
+        engine,
+      });
     } catch (e) {
       // si postMessage lanzó (port muerto), libera también el listener
       if (onMsg) {
@@ -377,10 +537,92 @@ function localTranslate(texts, urgent, target, ctx) {
 }
 
 // ---------- mensajería ----------
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === "jpo-status") {
+    // el offscreen publica su estado por este puerto
+    statusPort = port;
+    port.onMessage.addListener((m) => {
+      if (m && m.patch) {
+        persistLocalStatus(m.patch);
+        try {
+          port.postMessage({ ack: m.id });
+        } catch (e) {}
+      }
+      if (m && m.log) swlog(m.log);
+    });
+    port.onDisconnect.addListener(() => {
+      statusPort = null;
+    });
+  }
+});
+
+// auto-desactivación de NLLB-GPU: si el proceso de GPU muere mientras
+// un job nllb-gpu está en vuelo, se marca en storage y los siguientes
+// jobs van por WASM (estable) — sin bucles de crash
+let nllbGpuInFlight = false;
+
+async function markNllbGpuFailure(reason) {
+  if (!nllbGpuInFlight) return;
+  nllbGpuInFlight = false;
+  try {
+    await chrome.storage.local.set({ "jpo:nllbGpuFailed": true });
+    JPOlog("NLLB-GPU desactivado (" + reason + ") → WASM");
+  } catch (e) {}
+}
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg && msg.type) swlog("msg " + msg.type + (msg.text ? " " + String(msg.text).slice(0, 10) : ""));
   (async () => {
     try {
       switch (msg && msg.type) {
+        case "jpo:offscreen-recreate": {
+          // cura el offscreen zombi — CON GUARDA ANTI-BUCLE: si acabamos
+          // de crear el documento (<20 s), no recrear (un doc recién
+          // nacido aún cargando parece zombi para el ping)
+          let skip = false;
+          try {
+            const got = await chrome.storage.local.get("jpo:lastCreate");
+            const last = got["jpo:lastCreate"] || 0;
+            if (Date.now() - last < 20000) skip = true;
+          } catch (e) {}
+          if (skip) {
+            sendResponse({ ok: true, skipped: true });
+            break;
+          }
+          try {
+            await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
+          } catch (e) {}
+          try {
+            await withTimeout(chrome.offscreen.closeDocument(), 10000);
+          } catch (e) {}
+          try {
+            await withTimeout(
+              chrome.offscreen.createDocument({
+                url: "src/offscreen/offscreen.html",
+                reasons: ["BLOBS"],
+                justification: "recreación diagnóstica del motor local",
+              }),
+              15000
+            );
+            try {
+              await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
+            } catch (e) {}
+            sendResponse({ ok: true });
+          } catch (e) {
+            sendResponse({ ok: false, error: String(e?.message || e) });
+          }
+          break;
+        }
+        case "jpo:ensure-offscreen": {
+          // petición corta del content: garantiza el offscreen y
+          // responde AL INSTANTE — los jobs van directos por puerto
+          try {
+            ensureOffscreen(); // sin await: el ping/curación sigue solo
+            sendResponse({ ok: true });
+          } catch (e) {
+            sendResponse({ ok: false, error: String(e?.message || e) });
+          }
+          break;
+        }
         case "jpo:translate": {
           // la frase visible tiene prioridad absoluta: aborta la batch
           // de precarga que esté en vuelo (se re-encolará desde el content)
@@ -415,6 +657,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: true, texts });
           } finally {
             batchController = null;
+          }
+          break;
+        }
+        case "jpo:local-status": {
+          // el offscreen no tiene chrome.storage: nos envía su estado
+          // y lo persistimos para el popup
+          try {
+            const got = await chrome.storage.local.get("jpo:local-status");
+            const cur = got["jpo:local-status"] || {};
+            await chrome.storage.local.set({
+              "jpo:local-status": {
+                ...cur,
+                ...(msg.patch || {}),
+                ts: Date.now(),
+              },
+            });
+            sendResponse({ ok: true });
+          } catch (e) {
+            sendResponse({ ok: false, error: String(e?.message || e) });
           }
           break;
         }

@@ -256,6 +256,15 @@
     } else if (entry.es) {
       esEl.className = "jpo-es";
       esEl.textContent = entry.es;
+    } else if (entry.err) {
+      esEl.className = "jpo-es";
+      esEl.textContent = "⚠ " + entry.err;
+    } else if (JPO.invalidated) {
+      // content script huérfano: la extensión se recargó con la
+      // pestaña abierta — sin reconexión posible
+      esEl.className = "jpo-es";
+      esEl.textContent =
+        "⚠ Recarga esta página (F5) para reconectar la extensión";
     } else if (entry.pending) {
       esEl.className = "jpo-es jpo-es-loading";
       esEl.textContent = "";
@@ -350,6 +359,29 @@
     nextEl.appendChild(es2);
   }
 
+  // ---------- publicar el estado de la pestaña (diagnóstico) ----------
+  let lastTabPublish = 0;
+  function publishTabStatus() {
+    const now = Date.now();
+    if (now - lastTabPublish < 1500) return; // throttle
+    lastTabPublish = now;
+    try {
+      chrome.storage.local.set({
+        "jpo:tab-status": {
+          provider: settings.provider,
+          model: settings.localModel || "opus",
+          showEs: !!settings.showEs,
+          enabled: !!settings.enabled,
+          cues: cache.size,
+          current: currentKey ? String(currentKey).slice(0, 40) : null,
+          invalidated: !!JPO.invalidated,
+          lastError: JPO.lastTranslateError || null,
+          ts: now,
+        },
+      });
+    } catch (e) {}
+  }
+
   async function renderCue(text) {
     if (!text) return;
     if (!settings.enabled) {
@@ -375,6 +407,7 @@
 
     currentKey = text;
     const my = ++seq;
+    publishTabStatus();
 
     let entry = cache.get(text);
     if (!entry) {
@@ -397,6 +430,8 @@
     entry.tokens = tokens || [];
     entry.es = es || "";
     entry.pending = false;
+    if (!entry.es) entry.err = JPO.lastTranslateError || "traducción vacía";
+    publishTabStatus();
 
     // si es la actual, repíntala; si ya pasó al historial, actualízalo
     if (seq === my && currentKey === text) paint(entry);

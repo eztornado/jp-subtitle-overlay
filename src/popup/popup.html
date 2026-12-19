@@ -36,6 +36,11 @@
           <option value="nllb">Calidad · NLLB-600M (~600 MB, directo ja→es)</option>
         </select>
       </label>
+<<<<<<< HEAD
+=======
+      <label class="check" id="row-nllb-gpu" hidden>
+        <input type="checkbox" id="nllbGpu" /> NLLB en GPU (si falla, pasa a CPU solo)</label>
+>>>>>>> feature/mejorar-motor-local
       <label class="row">
         <span>Idioma de traducción</span>
         <select id="targetLang">
@@ -59,6 +64,11 @@
         <button id="test" class="btn">Probar traducción</button>
         <span id="test-result" class="muted"></span>
       </div>
+      <div class="row">
+        <button id="diag" class="btn btn-ghost">Diagnóstico</button>
+        <span class="muted">prueba cada eslabón de la cadena</span>
+      </div>
+      <pre id="diag-out" hidden></pre>
     </section>
 
     <section>
