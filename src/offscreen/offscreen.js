@@ -101,19 +101,19 @@ async function detectDevice() {
   }
 }
 
-function engineReadyFor(target) {
-  if (engineKind === "nllb") return !!mainPipe;
-  return !!ja2en && ((target || "es") === "en" || !!en2es);
+function engineReadyFor(P, target) {
+  if (P.kind === "nllb") return !!P.main;
+  return !!P.ja2en && ((target || "es") === "en" || !!P.en2es);
 }
 
-// ja→en→es con pivote (opus) o directo (nllb). Con contexto previo
-// (solo frases urgentes y NLLB) se traduce el bloque y se toma la
-// última oración.
-async function translateTexts(texts, target, ctx) {
-  if (engineKind === "nllb") {
+// ja→en→es con pivote (opus) o directo (nllb). Usa la INSTANTÁNEA de
+// pipelines del job (P): si el motor se recarga a mitad, el job en
+// vuelo termina con sus modelos ya cargados, sin pisarse con nulls.
+async function translateTexts(P, texts, target, ctx) {
+  if (P.kind === "nllb") {
     const useCtx = texts.length === 1 && ctx && ctx.length > 0;
     const input = useCtx ? [...ctx, texts[0]].join(" ") : texts;
-    const out = await mainPipe(input, {
+    const out = await P.main(input, {
       src_lang: NLLB_SRC,
       tgt_lang: NLLB_TGT[target || "es"] || NLLB_TGT.es,
       ...genOpts("nllb", useCtx ? ctx.length : 0),
@@ -124,9 +124,9 @@ async function translateTexts(texts, target, ctx) {
   }
 
   // opus: pivote ja→en (+ en→es)
-  const mid = await ja2en(texts, genOpts("opus", 0));
+  const mid = await P.ja2en(texts, genOpts("opus", 0));
   if ((target || "es") === "en") return mid.map(pick);
-  const out = await en2es(mid.map(pick), genOpts("opus", 0));
+  const out = await P.en2es(mid.map(pick), genOpts("opus", 0));
   return out.map(pick);
 }
 
@@ -154,8 +154,10 @@ async function runJobs() {
       continue;
     }
 
-    // exige solo los modelos que la ruta del destino realmente usa
-    if (!engineReadyFor(job.target)) {
+    // exige solo los modelos que la ruta del destino realmente usa;
+    // fotograma de pipelines del job: inmune a recargas concurrentes
+    const P = { kind: engineKind, main: mainPipe, ja2en, en2es };
+    if (!engineReadyFor(P, job.target)) {
       job.res({
         ok: false,
         error:
@@ -167,7 +169,7 @@ async function runJobs() {
       continue;
     }
     try {
-      const texts = await translateTexts(job.texts, job.target, job.ctx);
+      const texts = await translateTexts(P, job.texts, job.target, job.ctx);
       job.res({ ok: true, texts });
     } catch (e) {
       job.res({ ok: false, error: String(e?.message || e) });
