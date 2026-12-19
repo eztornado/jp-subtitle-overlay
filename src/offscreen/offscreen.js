@@ -59,14 +59,11 @@ function genOpts(kind, ctxLen) {
     no_repeat_ngram_size: 4,
   };
   if (kind === "nllb") {
-    if (ctxLen) {
-      base.num_beams = deviceType === "webgpu" ? 2 : 1;
-      base.max_new_tokens = 128;
-    } else {
-      base.num_beams = deviceType === "webgpu" ? 4 : 1;
-      base.max_new_tokens = 96;
-    }
+    // GPU: 2 beams (calidad sin disparar el KV cache); WASM: 1
+    base.num_beams = deviceType === "webgpu" ? 2 : 1;
+    base.max_new_tokens = ctxLen ? 128 : 96;
   } else {
+    base.num_beams = deviceType === "webgpu" ? 2 : 1;
     base.max_new_tokens = 96;
   }
   return base;
@@ -101,9 +98,40 @@ async function detectDevice() {
   }
 }
 
+// NLLB en GPU solo si el adaptador tiene VRAM de sobra (buffer máximo
+// ≥ 1,5 GB); si no, WASM — evita el derrame VRAM→RAM que ahogaba el
+// navegador. opus (pequeño) siempre puede ir en GPU.
+async function detectNllbDevice() {
+  if (!navigator.gpu) return "wasm";
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) return "wasm";
+    const maxBuf = (adapter.limits || {}).maxBufferSize || 0;
+    if (maxBuf >= 1_500_000_000) return "webgpu";
+    console.debug(
+      "[JPO offscreen] VRAM insuficiente para NLLB en GPU (maxBufferSize",
+      maxBuf,
+      "→ wasm)"
+    );
+    return "wasm";
+  } catch (e) {
+    return "wasm";
+  }
+}
+
 function engineReadyFor(P, target) {
   if (P.kind === "nllb") return !!P.main;
   return !!P.ja2en && ((target || "es") === "en" || !!P.en2es);
+}
+
+// estados en los que las peticiones urgentes esperan (motor cargando)
+function engineBusy() {
+  return (
+    engineState === "idle" ||
+    engineState === "starting" ||
+    engineState === "loading-import" ||
+    engineState === "loading"
+  );
 }
 
 // ja→en→es con pivote (opus) o directo (nllb). Usa la INSTANTÁNEA de
@@ -138,14 +166,11 @@ async function runJobs() {
     jobs.sort((a, b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0));
     const job = jobs.shift();
 
-    // mientras el motor carga, la petición urgente (frase visible o
-    // «Probar traducción») ESPERA en cola — el final de init() relanza
-    // runJobs(). La precarga falla sin más: el translator la re-encola.
-    if (
-      engineState === "starting" ||
-      engineState === "loading-import" ||
-      engineState === "loading"
-    ) {
+    // mientras el motor carga —o aún no se ha cargado nada (idle)—,
+    // la petición urgente (frase visible o «Probar traducción») ESPERA
+    // en cola: el final de init() relanza runJobs(). La precarga falla
+    // sin más: el translator la re-encola.
+    if (engineBusy()) {
       if (job.urgent) {
         jobs.unshift(job);
         break;
@@ -182,10 +207,11 @@ async function runJobs() {
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "jpo-local") return;
   port.onMessage.addListener((msg) => {
-    // cambio de modelo en caliente (lo comunica el SW con cada job)
+    // el modelo lo pide el SW en cada mensaje; arranque perezoso si
+    // aún no hay ninguno cargado
     const wanted = msg.engine === "nllb" ? "nllb" : "opus";
-    if (wanted !== engineKind && engineState !== "starting" &&
-        engineState !== "loading-import" && engineState !== "loading") {
+    const switching = loadedKind !== null && wanted !== loadedKind;
+    if (engineState === "idle" || switching) {
       requestEngine(wanted);
     }
     jobs.push({
@@ -207,9 +233,11 @@ chrome.runtime.onConnect.addListener((port) => {
 let initChain = Promise.resolve();
 function requestEngine(kind) {
   engineKind = kind;
+  // libera el motor residente: solo UNA familia de modelos en memoria
   mainPipe = null;
   ja2en = null;
   en2es = null;
+  loadedKind = null;
   setStatus({ state: "starting", error: null });
   initChain = initChain.then(() => init()).catch(() => {});
 }
@@ -232,28 +260,53 @@ async function init() {
       "vendor/transformers/"
     );
 
-    deviceType = await detectDevice();
+    // MEMORIA: residencia exclusiva — requestEngine ya liberó la otra
+    // familia. NLLB intenta WebGPU si hay VRAM suficiente (con fallback
+    // automático a WASM si el pipeline falla); opus usa WebGPU si hay.
+    deviceType =
+      engineKind === "nllb" ? await detectNllbDevice() : await detectDevice();
     setStatus({ state: "loading", device: deviceType, error: null });
     console.debug("[JPO offscreen] dispositivo:", deviceType, "· motor:", engineKind);
 
     const opts = {
       dtype: "q8",
       device: deviceType,
-      progress_callback: (p) => {
-        if (p && p.status === "progress" && p.total) {
-          setStatus({
-            state: "loading",
-            device: deviceType,
-            file: p.file || "",
-            pct: Math.round((p.loaded / p.total) * 100),
-          });
-        }
-      },
+      progress_callback: (() => {
+        // throttle: publica solo si cambia el fichero o el pct ≥ 2
+        let lastFile = "";
+        let lastPct = -100;
+        return (p) => {
+          if (!p || p.status !== "progress" || !p.total) return;
+          const pct = Math.round((p.loaded / p.total) * 100);
+          const file = p.file || "";
+          if (file === lastFile && Math.abs(pct - lastPct) < 2) return;
+          lastFile = file;
+          lastPct = pct;
+          setStatus({ state: "loading", device: deviceType, file, pct });
+        };
+      })(),
     };
 
     if (engineKind === "nllb") {
-      // NLLB: un solo modelo, ja→es / ja→en directos
-      mainPipe = await pipeline("translation", NLLB_MODEL, opts);
+      // NLLB: un solo modelo, ja→es / ja→en directos.
+      // Fallback: si WebGPU falla al crear el pipeline (OOM de VRAM),
+      // reintenta en WASM y publica el cambio.
+      try {
+        mainPipe = await pipeline("translation", NLLB_MODEL, opts);
+      } catch (e) {
+        if (deviceType === "webgpu") {
+          setStatus({
+            state: "loading",
+            device: "wasm",
+            error: "GPU falló (" + String(e?.message || e).slice(0, 80) + ") → WASM",
+          });
+          deviceType = "wasm";
+          opts.device = "wasm";
+          mainPipe = await pipeline("translation", NLLB_MODEL, opts);
+        } else {
+          throw e;
+        }
+      }
       ja2en = null;
       en2es = null;
       setStatus({ state: "ready", device: deviceType, error: null, pct: 100 });
@@ -272,6 +325,7 @@ async function init() {
         });
       }
     }
+    loadedKind = engineKind;
     console.debug("[JPO offscreen] motor listo");
   } catch (e) {
     setStatus({ state: "error", error: String(e?.message || e) });
@@ -281,5 +335,5 @@ async function init() {
   runJobs();
 }
 
-setStatus({ state: "starting", error: null });
-initChain = initChain.then(() => init()).catch(() => {});
+// arranque perezoso: sin modelo residente hasta la primera traducción
+setStatus({ state: "idle", error: null });
