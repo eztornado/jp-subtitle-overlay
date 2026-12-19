@@ -394,7 +394,21 @@ async function ensureOffscreen() {
   // existe: ¿está vivo?
   const alive = await probeOffscreenAlive();
   if (!alive) {
+    // GUARDA: un documento recién creado (<20 s) aún arrancando puede
+    // no contestar al ping — no es zombi; darle tiempo
+    let recent = false;
+    try {
+      const got = await chrome.storage.local.get("jpo:lastCreate");
+      recent = Date.now() - (got["jpo:lastCreate"] || 0) < 20000;
+    } catch (e) {}
+    if (recent) {
+      JPOlog("offscreen sin pong pero recién creado — se le da tiempo");
+      return;
+    }
     JPOlog("offscreen ZOMBI detectado — recreando");
+    try {
+      await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
+    } catch (e) {}
     try {
       await withTimeout(chrome.offscreen.closeDocument(), 5000);
     } catch (e) {}
@@ -561,7 +575,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     try {
       switch (msg && msg.type) {
         case "jpo:offscreen-recreate": {
-          // cura el offscreen zombi: documento abierto pero sin listeners
+          // cura el offscreen zombi — CON GUARDA ANTI-BUCLE: si acabamos
+          // de crear el documento (<20 s), no recrear (un doc recién
+          // nacido aún cargando parece zombi para el ping)
+          let skip = false;
+          try {
+            const got = await chrome.storage.local.get("jpo:lastCreate");
+            const last = got["jpo:lastCreate"] || 0;
+            if (Date.now() - last < 20000) skip = true;
+          } catch (e) {}
+          if (skip) {
+            sendResponse({ ok: true, skipped: true });
+            break;
+          }
+          try {
+            await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
+          } catch (e) {}
           try {
             await withTimeout(chrome.offscreen.closeDocument(), 10000);
           } catch (e) {}
@@ -574,6 +603,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               }),
               15000
             );
+            try {
+              await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
+            } catch (e) {}
             sendResponse({ ok: true });
           } catch (e) {
             sendResponse({ ok: false, error: String(e?.message || e) });
