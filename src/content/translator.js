@@ -213,13 +213,13 @@
       const hit = mem.get(text);
       if (hit && hit.lang === fields.target) return hit.tr;
 
-      // local: puerto directo (los timeouts viven en la pestaña);
-      // reintenta 1 vez — tras un cuelgue el offscreen se ha recreado
+      // local: relé al motor (los timeouts viven en la pestaña) en
+      // CARRERA con el fallback de Google — el primero que traduzca
+      // gana; motor sano gana local, motor roto cubre Google en ~4 s
       if ((fields.provider || "google").toLowerCase() === "local") {
-        urgentBusy = true;
-        try {
-          const engine = await localEngineName(fields);
-          let resp = await askLocal(
+        const engine = await localEngineName(fields);
+        const localP = (async () => {
+          const resp = await askLocal(
             [text],
             fields.target,
             engine,
@@ -227,39 +227,32 @@
             150000,
             true
           );
-          if (!(resp && resp.ok)) {
-            // 2º intento contra el offscreen ya recreado/curado
-            resp = await askLocal(
-              [text],
-              fields.target,
-              engine,
-              ctx,
-              120000,
-              true
-            );
-          }
-          let out =
-            resp && resp.ok && resp.texts && resp.texts[0] ? resp.texts[0] : "";
-          // FALLBACK GARANTIZADO: si el motor local no responde tras dos
-          // intentos, la frase se traduce por Google para que SIEMPRE
-          // haya español en pantalla (el motor sigue recuperándose
-          // detrás; configurable con localFallback=false)
-          if (!out && (JPO.settings || {}).localFallback !== false) {
-            out = await askSW({ ...fields, provider: "google" }, text, ctx);
-          }
-          if (!out) {
-            JPO.lastTranslateError = String(
-              (resp && resp.error) || "sin respuesta"
-            ).slice(0, 120);
-          }
+          return resp && resp.ok && resp.texts && resp.texts[0]
+            ? resp.texts[0]
+            : "";
+        })();
+        const googleP =
+          (JPO.settings || {}).localFallback !== false
+            ? (async () => {
+                // pequeña espera: prioridad al motor local si responde rápido
+                await new Promise((r) => setTimeout(r, 4000));
+                return await askSW({ ...fields, provider: "google" }, text, ctx);
+              })()
+            : new Promise(() => {});
+        // primera respuesta NO vacía entre las dos carreras
+        const wrapped = [localP, googleP].map(async (p) => {
+          const v = await p;
+          return v && v.trim() ? v : new Promise(() => {});
+        });
+        const allEmpty = Promise.all(wrapped).then(() => "");
+        try {
+          const out = await Promise.race([...wrapped, allEmpty]);
           if (out) {
             mem.set(text, { lang: fields.target, tr: out });
-            pending.delete(text);
             if (mem.size > 600) mem.delete(mem.keys().next().value);
           }
           return out;
         } finally {
-          urgentBusy = false;
           if (pending.size) pump();
         }
       }
