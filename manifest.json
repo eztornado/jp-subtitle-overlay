@@ -7,7 +7,8 @@
     "storage",
     "scripting",
     "webRequest",
-    "offscreen"
+    "offscreen",
+    "tabs"
   ],
   "host_permissions": [
     "*://www.youtube.com/*",
