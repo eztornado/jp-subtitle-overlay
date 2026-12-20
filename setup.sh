@@ -59,42 +59,56 @@ else
 fi
 
 # ---------- 4) modelos de traducción (opus-mt cuantizados) ----------
+# valida que un modelo esté completo: ONNX + configs + tokenizer
+modelo_completo() {
+  local dir="$1"
+  [ -f "$dir/onnx/encoder_model_quantized.onnx" ] &&
+  [ -f "$dir/onnx/decoder_model_merged_quantized.onnx" ] &&
+  [ -f "$dir/config.json" ] &&
+  [ -f "$dir/tokenizer.json" ]
+}
+
 fetch_model() {
   local repo="$1"
   local name
   name=$(basename "$repo")
   local dir="vendor/hf/Xenova/$name"
-  if [ -f "$dir/onnx/encoder_model_quantized.onnx" ] && [ -f "$dir/onnx/decoder_model_merged_quantized.onnx" ]; then
+  if modelo_completo "$dir"; then
     echo "· $name ya está descargado"
     return 0
   fi
   echo "→ descargando $repo (solo ficheros cuantizados)…"
   mkdir -p "$dir/onnx"
-  # Tolerancia a fallos: bajo `set -e` un error de red o un 404 en
-  # cualquier fichero abortaría el setup entero (modelos posteriores +
-  # mensaje final). Un modelo fallido no debe parar la instalación.
-  set +e
-  curl -fsSL --retry 2 "https://huggingface.co/$repo/resolve/main/onnx/encoder_model_quantized.onnx" -o "$dir/onnx/encoder_model_quantized.onnx"
-  curl -fsSL --retry 2 "https://huggingface.co/$repo/resolve/main/onnx/decoder_model_merged_quantized.onnx" -o "$dir/onnx/decoder_model_merged_quantized.onnx"
-  curl -fsSL "https://huggingface.co/api/models/$repo" | python3 -c "
+  # Descargas en SUBSHELL: `set +e` es local al subshell y no puede
+  # filtrarse al resto del script aunque haya un return temprano
+  # (Kody: un fallo no debe dejar errexit desactivado para
+  # download_fp16/mkdir/du posteriores).
+  local total
+  total=$( (
+    set +e
+    curl -fsSL --retry 2 "https://huggingface.co/$repo/resolve/main/onnx/encoder_model_quantized.onnx" -o "$dir/onnx/encoder_model_quantized.onnx"
+    curl -fsSL --retry 2 "https://huggingface.co/$repo/resolve/main/onnx/decoder_model_merged_quantized.onnx" -o "$dir/onnx/decoder_model_merged_quantized.onnx"
+    curl -fsSL "https://huggingface.co/api/models/$repo" | python3 -c "
 import json,sys
 for f in json.load(sys.stdin)['siblings']:
     n = f['rfilename']
     if not n.startswith('onnx/'):
         print(n)
 " 2>/dev/null > "$TMPROOT/$name.files.txt"
-  local total=2
-  while read -r f; do
-    [ -z "$f" ] && continue
-    mkdir -p "$dir/$(dirname "$f")"
-    curl -fsSL --retry 2 "https://huggingface.co/$repo/resolve/main/$f" -o "$dir/$f" && total=$((total+1))
-  done < "$TMPROOT/$name.files.txt"
-  set -e
-  # limpiar descargas a medias (incompletas) para que un reintentos
-  # posterior no las tome por válidas
-  if [ ! -f "$dir/onnx/encoder_model_quantized.onnx" ] || [ ! -f "$dir/onnx/decoder_model_merged_quantized.onnx" ]; then
+    n=2
+    while read -r f; do
+      [ -z "$f" ] && continue
+      mkdir -p "$dir/$(dirname "$f")"
+      curl -fsSL --retry 2 "https://huggingface.co/$repo/resolve/main/$f" -o "$dir/$f" && n=$((n+1))
+    done < "$TMPROOT/$name.files.txt"
+    echo "$n"
+  ) )
+  # Validación completa (no solo ONNX): si falló el listado JSON o
+  # falta config/tokenizer, el modelo NO está listo — transformers.js
+  # lo re-descargaría o fallaría al cargar
+  if ! modelo_completo "$dir" || [ ! -s "$TMPROOT/$name.files.txt" ]; then
     rm -rf "$dir"
-    echo "✖ $name NO instalado (fallo de red o 404) — reintenta: ./setup.sh"
+    echo "✖ $name NO instalado (fallo de red, 404 o listado incompleto) — reintenta: ./setup.sh"
     return 0
   fi
   echo "✔ $name listo ($total ficheros, $(du -sh "$dir" | cut -f1))"
