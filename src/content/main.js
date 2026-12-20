@@ -321,6 +321,12 @@
   function setNext(text) {
     nextText = text || null;
     renderNext();
+    // ADELANTO: lanzar YA la traducción de la frase siguiente por la
+    // carrera (local + google en paralelo) — el adelanto se pinta ya
+    // traducido en ≤4 s aunque el motor esté cargando o tarde
+    if (text && settings.showEs && JPO.translator) {
+      JPO.translator.translate(text, getContextFor()).catch(() => {});
+    }
   }
 
   function renderNext() {
@@ -588,10 +594,10 @@
     document.addEventListener('fullscreenchange', onFsChange);
     document.addEventListener('webkitfullscreenchange', onFsChange);
 
-    // refresco suave del adelanto (su traducción llega por la precarga)
+    // refresco suave del adelanto (su traducción llega por la carrera)
     setInterval(() => {
       if (nextText && settings.showNext) renderNext();
-    }, 1200);
+    }, 800);
 
     JPO.log?.("JP Overlay iniciado en " + location.hostname);
   }
