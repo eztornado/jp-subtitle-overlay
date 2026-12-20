@@ -79,6 +79,19 @@ function ensureStatusPort() {
   return statusPort;
 }
 
+// estado de captura/whisper SEPARADO: un fallo de audio no debe
+// pisar el estado del motor de traducción (ni al revés)
+function setCaptureStatus(patch) {
+  const p = ensureStatusPort();
+  if (p) {
+    try {
+      p.postMessage({ patch: { ...patch, capture: true } });
+    } catch (e) {
+      statusPort = null;
+    }
+  }
+}
+
 function setStatus(patch) {
   if (patch.state) engineState = patch.state;
   if ("error" in patch) engineError = patch.error ?? null;
@@ -492,14 +505,14 @@ async function ensureWhisper() {
     env.backends.onnx.wasm.wasmPaths = chrome.runtime.getURL("vendor/transformers/");
     env.backends.onnx.wasm.numThreads = 1; // determinista (sin SAB en offscreen)
   }
-  setStatus({ state: "whisper-loading" });
+  setCaptureStatus({ state: "whisper-loading" });
   offlog("whisper: cargando modelo…");
   whisperPipe = await pipeline("automatic-speech-recognition", "Xenova/whisper-small", {
     dtype: "q8",
     device: "wasm",
     progress_callback: (p) => {
       if (p && p.status === "progress" && p.total) {
-        setStatus({
+        setCaptureStatus({
           state: "whisper-loading",
           file: p.file || "",
           pct: Math.round((p.loaded / p.total) * 100),
@@ -507,7 +520,7 @@ async function ensureWhisper() {
       }
     },
   });
-  setStatus({ state: "ready", pct: 100 });
+  setCaptureStatus({ state: "whisper-ready" });
   offlog("whisper: listo");
   return whisperPipe;
 }
@@ -524,7 +537,7 @@ async function startAudioCapture(streamId, tabId) {
     });
   } catch (e) {
     offlog("capture ERR: " + e.message);
-    setStatus({ state: "error", error: "captura: " + e.message });
+    setCaptureStatus({ state: "error", error: "captura: " + e.message });
     return false;
   }
   audioCtx = new AudioContext({ sampleRate: 16000 });
@@ -548,6 +561,7 @@ async function startAudioCapture(streamId, tabId) {
   mute.gain.value = 0;
   processorNode.connect(mute);
   mute.connect(audioCtx.destination);
+  setCaptureStatus({ state: "capturing" });
   offlog("captura de audio activa (pestaña)");
   return true;
 }
@@ -561,6 +575,7 @@ function stopAudioCapture() {
   audioCtx = null;
   audioBuffer = [];
   audioSamples = 0;
+  setCaptureStatus({ state: "idle" });
   offlog("captura de audio detenida");
 }
 
@@ -570,7 +585,7 @@ async function transcribeChunk(data) {
   whisperProcessing = true;
   try {
     const pipe = await ensureWhisper();
-    setStatus({ state: "whisper-transcribing" });
+    setCaptureStatus({ state: "whisper-transcribing" });
     const out = await pipe(data, {
       language: "japanese",
       task: "transcribe",

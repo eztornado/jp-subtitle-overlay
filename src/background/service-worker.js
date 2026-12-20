@@ -711,15 +711,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           try {
             const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
             if (!tab || !tab.id) throw new Error("sin pestaña activa");
-            const streamId = await new Promise((res, rej) => {
-              // targetTabId: qué pestaña CAPTURAR (consumerTabId
-              // restringiría el stream a esa pestaña, pero el
-              // consumidor es el offscreen → stream inutilizable)
-              chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id }, (sid) => {
+            const getMSI = (opts) => new Promise((res, rej) => {
+              chrome.tabCapture.getMediaStreamId(opts, (sid) => {
                 if (chrome.runtime.lastError) rej(new Error(chrome.runtime.lastError.message));
                 else res(sid);
               });
             });
+            // targetTabId: qué pestaña CAPTURAR (consumerTabId restringiría
+            // el stream a esa pestaña, pero el consumidor es el offscreen →
+            // stream inutilizable). Fallback: la pestaña activa (sin opciones)
+            // si targetTabId no tiene activeTab concedido.
+            let streamId;
+            try {
+              streamId = await getMSI({ targetTabId: tab.id });
+            } catch (e1) {
+              swlog("targetTabId ✖ " + String(e1.message).slice(0, 80) + " — probando activa");
+              streamId = await getMSI({});
+            }
             // ASEGURAR el offscreen antes de enviar: si no existe,
             // el mensaje se pierde y la promesa cuelga
             await ensureOffscreen();
