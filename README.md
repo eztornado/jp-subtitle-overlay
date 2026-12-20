@@ -33,6 +33,8 @@ YouTube y Netflix en cualquier navegador con motor Chromium
 | Sincronía | calibración automática en Netflix + ajuste manual (±5 s); retención inteligente de frases |
 | YouTube | pista `timedtext` (json3) + URLs firmadas espiadas por `webRequest`; fallback a los CC del reproductor |
 | Netflix | pista **TTML completa** capturada desde `*.nflxvideo.net`; fallback al DOM de `player-timedtext` |
+| **Crunchyroll · Abema TV** | soportados por defecto (proveedor genérico) |
+| **Cualquier sitio** | dominios editables en el popup (registro dinámico + selector CSS opcional por sitio) |
 | Subs nativos | se ocultan solos cuando hay pista propia (configurable) |
 
 ## Instalación
