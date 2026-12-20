@@ -230,15 +230,33 @@ $("start-engine").addEventListener("click", async () => {
     const rec = await chrome.runtime.sendMessage({ type: "jpo:offscreen-recreate" });
     put("· recreado: " + (rec && rec.ok ? "OK" : "✖ " + (rec && rec.error)));
     put("· enviando job de arranque (engine=" + engine + ")…");
-    const r = await chrome.runtime.sendMessage({
+    // fire-and-forget: el job solo dispara requestEngine; la respuesta
+    // real tarda 60-150 s (carga de NLLB) — monitorizamos el ESTADO
+    chrome.runtime.sendMessage({
       type: "jpo-local-job",
       id: "manual-" + Date.now(),
       texts: ["おはようございます。"],
       target: s.targetLang || "es",
       engine,
       urgent: true,
-    });
-    put(r && r.ok ? "🎉 MOTOR ARRANCADO → " + (r.texts && r.texts[0]) : "✖ " + (r && r.error));
+    }).catch(() => {});
+    put("· motor cargando en segundo plano (60-150 s la 1ª vez)…");
+    for (let i = 0; i < 36; i++) {
+      await new Promise((r) => setTimeout(r, 5000));
+      const st = (await chrome.storage.local.get("jpo:local-status"))["jpo:local-status"];
+      if (!st) continue;
+      if (/^ready/.test(st.state)) {
+        put("🎉 MOTOR LISTO (" + st.state + " · " + (st.device || "?") + ") — ¡a traducir!");
+        refreshLocalStatus();
+        return;
+      }
+      if (st.state === "error") {
+        put("✖ error: " + (st.error || "?"));
+        return;
+      }
+      if (i % 4 === 0) put("  " + st.state + (st.pct ? " " + st.pct + "%" : "") + (st.file ? " · " + String(st.file).split("/").pop() : ""));
+    }
+    put("⚠ 3 min sin llegar a ready — pulsa Diagnóstico y mira la línea 3");
   } catch (e) {
     put("✖ " + (e?.message || e));
   }
