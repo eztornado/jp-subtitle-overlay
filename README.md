@@ -29,9 +29,11 @@ YouTube y Netflix en cualquier navegador con motor Chromium
 | Tooltip por palabra | lectura, tipo de palabra, forma base y significado en español |
 | Furigana opcional | lectura en hiragana sobre los kanji (ruby) |
 | Contexto | 1–2 frases anteriores (azul) y la siguiente (gris), mismo tamaño, con traducción |
-| Traducción de la frase | **Local (WebGPU, dentro de la extensión)** · Google (sin key) · **DeepL** (key gratuita) · LibreTranslate, con caché — **idioma configurable: español o inglés**, **modelo local: opus-mt (compacto) o NLLB-600M (calidad)** |
+| Traducción de la frase | **Local (WASM, dentro de la extensión)** · Google (sin key) · **DeepL** (key gratuita) · LibreTranslate, con caché — **idioma configurable: español o inglés**, **modelo local: opus-mt (compacto) o NLLB-600M (calidad)** |
+| **Sin subtítulos** | 🎙 **transcripción local**: captura el audio de la pestaña + whisper-small (WASM) → traduce al español |
 | Sincronía | calibración automática en Netflix + ajuste manual (±5 s); retención inteligente de frases |
-| YouTube | pista `timedtext` (json3) + URLs firmadas espiadas por `webRequest`; fallback a los CC del reproductor |
+| YouTube | pista `timedtext` (json3) + URLs firmadas espiadas por `webRequest`; fallback a los CC del reproductor. **Emisiones en directo**: el json3 crece → re-descarga cada 4 s con cues nuevas |
+| Retención | «Retener frase (s)» configurable (5 s): el recuadro mantiene la frase en los huecos para leerla; si el diálogo sigue, no espera |
 | Netflix | pista **TTML completa** capturada desde `*.nflxvideo.net`; fallback al DOM de `player-timedtext` |
 | **Crunchyroll · Abema TV** | soportados por defecto (proveedor genérico) |
 | **Cualquier sitio** | dominios editables en el popup (registro dinámico + selector CSS opcional por sitio) |
@@ -130,20 +132,38 @@ jp-subtitle-overlay/
 - **Retención inteligente**: si la traducción tarda, la frase se retiene
   hasta ~4 s antes de ocultarse; si llega tarde, se lee en el historial.
 
+## Transcripción local (vídeos sin subtítulos)
+
+Para anime en directo, vídeos sin CC o cualquier contenido **sin
+subtítulos** (lo que Migaku hace con su nube, aquí 100 % local):
+
+1. Popup → **🎙 Transcribir el audio** (permiso «capturar audio de la
+   pestaña»)
+2. El offscreen consume el audio (AudioContext 16 kHz, ventanas de 12 s)
+   y lo transcribe con **whisper-small** (242 MB, WASM, una sola vez)
+3. Filtro de alucinaciones conocidas (「ご視聴ありがとうございました」 etc.)
+4. La frase se traduce con el motor residente → **japonés + español en
+   el overlay**, con ~15–30 s de retraso (latencia propia del ASR en vivo)
+
+> Los directos de **Abema en anime no llevan subtítulos** (verificado:
+> su HLS solo tiene vídeo) — ahí la transcripción es la única vía.
+
 ## Limitaciones conocidas
 
 - **Netflix**: la pista TTML solo se captura cuando los subtítulos están
-  activados en el reproductor. Contenido con DRM reforzado que renderiza
-  los subs como imagen no se puede capturar (las extensiones comerciales
-  resuelven esto transcribiendo el audio en su nube; la alternativa local
-  sería un modelo ASR tipo whisper — en el roadmap).
+  activados en el reproductor. Para contenido con DRM reforzado que
+  renderiza los subs como imagen, usa la **🎙 transcripción local**.
 - **YouTube**: si la pista no baja por `timedtext`, activa los CC y la
   extensión espiará la URL firmada al vuelo.
+- **GPU**: los contextos de extensión de Chromium (offscreen, páginas de
+  extensión) **no exponen WebGPU** (verificado en Chrome y Helium) — el
+  motor corre en WASM. La casilla «NLLB en GPU» queda preparada por si
+  Chromium lo habilita en el futuro.
 - El endpoint de Google es no oficial y puede fallar esporádicamente.
 
 ## Roadmap
 
-- [ ] Transcripción local (whisper WASM/WebGPU) para vídeos sin subtítulos
+- [x] Transcripción local (whisper WASM) para vídeos sin subtítulos
 - [ ] Tarjetas Anki al hacer clic en una palabra
 - [ ] Resaltar palabras conocidas/desconocidas (SRS ligero)
 - [ ] Más sitios: Disney+, Prime Video…

@@ -29,9 +29,11 @@ Vivaldi, Helium…).
 | Per-word tooltip | reading, part of speech, dictionary form and Spanish meaning |
 | Optional furigana | hiragana reading above kanji (ruby) |
 | Context | 1–2 previous sentences (blue) and the next one (grey), same size, with translation |
-| Sentence translation | **Local (WebGPU, inside the extension)** · Google (no key) · **DeepL** (free key) · LibreTranslate, all cached — **configurable target language: Spanish or English**, **model choice: compact opus-mt or quality NLLB-600M** |
+| Sentence translation | **Local (WASM, inside the extension)** · Google (no key) · **DeepL** (free key) · LibreTranslate, all cached — **configurable target language: Spanish or English**, **model choice: compact opus-mt or quality NLLB-600M** |
+| **No subtitles** | 🎙 **local transcription**: tab audio capture + whisper-small (WASM) → translated to Spanish |
 | Sync | automatic calibration on Netflix + manual offset (±5 s); smart phrase retention |
 | YouTube | `timedtext` track (json3) + signed URLs spotted via `webRequest`; falls back to player CC |
+| Retention | «Retain phrase (s)» configurable (5 s): the overlay keeps the phrase during gaps so you can read it; if dialogue continues, it does not wait |
 | Netflix | full **TTML track** captured from `*.nflxvideo.net`; falls back to the `player-timedtext` DOM |
 | Native subs | auto-hidden when our own track is available (configurable) |
 
@@ -136,6 +138,21 @@ jp-subtitle-overlay/
 - **Smart retention**: if a translation is late, the sentence is held
   for up to ~4 s; late arrivals remain readable in the context history.
 
+## Local transcription (videos without subtitles)
+
+For live anime, videos without CC, or any content **without subtitles**
+(what Migaku does with its cloud — here 100 % local):
+
+1. Popup → **🎙 Transcribe audio** (permission to capture tab audio)
+2. The offscreen consumes the audio (AudioContext 16 kHz, 12 s windows)
+   and transcribes it with **whisper-small** (242 MB, WASM, once)
+3. Known hallucination filter (「ご視聴ありがとうございました」 etc.)
+4. The phrase is translated by the resident engine → **Japanese +
+   Spanish in the overlay**, with ~15–30 s latency (live ASR)
+
+> **Abema live anime has no subtitles** (verified: its HLS is video-only)
+> — transcription is the only path there.
+
 ## Known limitations
 
 - **Netflix**: the TTML track can only be captured while subtitles are
@@ -145,11 +162,15 @@ jp-subtitle-overlay/
   roadmap).
 - **YouTube**: if the track won't download via `timedtext`, enable CC
   and the extension will pick the signed URL on the fly.
+- **GPU**: Chromium extension contexts (offscreen, extension pages) do
+  **not expose WebGPU** (verified in Chrome and Helium) — the engine runs
+  in WASM. The «NLLB on GPU» checkbox is ready for when Chromium enables
+  it.
 - The Google endpoint is unofficial and may fail occasionally.
 
 ## Roadmap
 
-- [ ] Local transcription (whisper WASM/WebGPU) for unsubtitled videos
+- [x] Local transcription (whisper WASM) for unsubtitled videos
 - [ ] Anki cards on word click
 - [ ] Known/unknown word highlighting (lightweight SRS)
 - [ ] More sites: Disney+, Prime Video…
