@@ -240,7 +240,15 @@
       if (msg && msg.type === "jpo:yt-timedtext-url" && msg.url) {
         if (!/[?&](lang|tlang)=ja/i.test(msg.url)) return;
         if (msg.url === lastLoadedUrl && mode === "api") return;
-        loadFromUrl(msg.url, false).catch(() => {
+        loadFromUrl(msg.url, false).then(() => {
+          // EN DIRECTO vía espía: activar el refetch también aquí
+          if (isLive && !liveTimer) {
+            liveTimer = setInterval(() => {
+              if (mode !== "api") return;
+              loadFromUrl(lastLoadedUrl, true).catch(() => {});
+            }, 4000);
+          }
+        }).catch(() => {
           mode = "dom";
           ui.setNativeSubsHidden?.(false);
           startDomFallback();
