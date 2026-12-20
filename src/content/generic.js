@@ -14,7 +14,7 @@
   const JPO = (window.JPO = window.JPO || { providers: {} });
 
   const CONTAINER_SEL =
-    "[class*='subtitle' i],[class*='caption' i],[class*='cc-' i],[id*='subtitle' i],[class*='caption' i],[data-subtitle],.plyr__captions,.jw-captions,.vjs-text-track-cue,.shaka-text-container";
+    "[class*='subtitle' i],[class*='caption' i],[class*='cc-' i],[id*='subtitle' i],[data-subtitle],[class*='telop' i],[class*='Telop' i],[class*='caption' i],.plyr__captions,.jw-captions,.vjs-text-track-cue,.shaka-text-container,[class*='subtitle-text' i],[class*='textContainer' i]";
 
   JPO.providers.generic = (ui) => {
     let videoEl = null;
