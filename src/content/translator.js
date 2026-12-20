@@ -73,23 +73,41 @@
         }
         resolve(v);
       };
-      timer = setTimeout(() => {
-        // el documento se colgó (p. ej. compilación WebGPU eterna):
-        // rompemos nuestro puerto y pedimos al SW que cure el zombi;
-        // 2 cuelgues seguidos con GPU → fusible a WASM persistente
-        if (engine === "nllb-gpu") {
-          gpuHangs++;
-          if (gpuHangs >= 2) {
-            try {
-              chrome.storage.local.set({ "jpo:nllbGpuFailed": true });
-            } catch (e) {}
+      // Timeout INTELIGENTE: si el motor está CARGANDO (loading/
+      // starting) NO se le mata — un recreate reiniciaría su carga y
+      // crearía el bucle infinito. Solo se recrea un motor muerto.
+      let extensions = 0;
+      const arm = (ms) => {
+        timer = setTimeout(async () => {
+          if (settled) return;
+          let state = null;
+          try {
+            const got = await chrome.storage.local.get("jpo:local-status");
+            state = got["jpo:local-status"] && got["jpo:local-status"].state;
+          } catch (e) {}
+          if (
+            (state === "loading" || state === "loading-import" || state === "starting") &&
+            extensions < 6
+          ) {
+            extensions++;
+            arm(90000); // el motor carga: esperar 90 s más
+            return;
           }
-        }
-        try {
-          chrome.runtime.sendMessage({ type: "jpo:offscreen-recreate" }).catch(() => {});
-        } catch (e) {}
-        done({ ok: false, error: "motor colgado (timeout " + Math.round(timeoutMs / 1000) + " s) — offscreen recreado" });
-      }, timeoutMs);
+          if (engine === "nllb-gpu") {
+            gpuHangs++;
+            if (gpuHangs >= 2) {
+              try {
+                chrome.storage.local.set({ "jpo:nllbGpuFailed": true });
+              } catch (e) {}
+            }
+          }
+          try {
+            chrome.runtime.sendMessage({ type: "jpo:offscreen-recreate" }).catch(() => {});
+          } catch (e) {}
+          done({ ok: false, error: "motor colgado (timeout " + Math.round(timeoutMs / 1000) + " s" + (state ? " · estado: " + state : "") + ") — offscreen recreado" });
+        }, ms);
+      };
+      arm(timeoutMs);
       try {
         await ensureOffscreenViaSW();
         // relé a través del SW: los content scripts no alcanzan el
