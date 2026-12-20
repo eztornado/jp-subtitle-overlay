@@ -66,27 +66,39 @@ fetch_model() {
   local dir="vendor/hf/Xenova/$name"
   if [ -f "$dir/onnx/encoder_model_quantized.onnx" ] && [ -f "$dir/onnx/decoder_model_merged_quantized.onnx" ]; then
     echo "· $name ya está descargado"
-    return
+    return 0
   fi
   echo "→ descargando $repo (solo ficheros cuantizados)…"
   mkdir -p "$dir/onnx"
-  # solo los dos ONNX que usa transformers.js (seq2seq con KV merge)
-  curl -fsSL "https://huggingface.co/$repo/resolve/main/onnx/encoder_model_quantized.onnx" -o "$dir/onnx/encoder_model_quantized.onnx"
-  curl -fsSL "https://huggingface.co/$repo/resolve/main/onnx/decoder_model_merged_quantized.onnx" -o "$dir/onnx/decoder_model_merged_quantized.onnx"
+  # Tolerancia a fallos: bajo `set -e` un error de red o un 404 en
+  # cualquier fichero abortaría el setup entero (modelos posteriores +
+  # mensaje final). Un modelo fallido no debe parar la instalación.
+  set +e
+  curl -fsSL --retry 2 "https://huggingface.co/$repo/resolve/main/onnx/encoder_model_quantized.onnx" -o "$dir/onnx/encoder_model_quantized.onnx"
+  curl -fsSL --retry 2 "https://huggingface.co/$repo/resolve/main/onnx/decoder_model_merged_quantized.onnx" -o "$dir/onnx/decoder_model_merged_quantized.onnx"
   curl -fsSL "https://huggingface.co/api/models/$repo" | python3 -c "
 import json,sys
 for f in json.load(sys.stdin)['siblings']:
     n = f['rfilename']
     if not n.startswith('onnx/'):
         print(n)
-" > "$TMPROOT/files.txt"
+" 2>/dev/null > "$TMPROOT/$name.files.txt"
   local total=2
   while read -r f; do
     [ -z "$f" ] && continue
     mkdir -p "$dir/$(dirname "$f")"
-    curl -fsSL "https://huggingface.co/$repo/resolve/main/$f" -o "$dir/$f" && total=$((total+1))
-  done < "$TMPROOT/files.txt"
+    curl -fsSL --retry 2 "https://huggingface.co/$repo/resolve/main/$f" -o "$dir/$f" && total=$((total+1))
+  done < "$TMPROOT/$name.files.txt"
+  set -e
+  # limpiar descargas a medias (incompletas) para que un reintentos
+  # posterior no las tome por válidas
+  if [ ! -f "$dir/onnx/encoder_model_quantized.onnx" ] || [ ! -f "$dir/onnx/decoder_model_merged_quantized.onnx" ]; then
+    rm -rf "$dir"
+    echo "✖ $name NO instalado (fallo de red o 404) — reintenta: ./setup.sh"
+    return 0
+  fi
   echo "✔ $name listo ($total ficheros, $(du -sh "$dir" | cut -f1))"
+  return 0
 }
 
 fetch_model "Xenova/opus-mt-ja-en"
