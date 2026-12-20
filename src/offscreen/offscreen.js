@@ -515,9 +515,11 @@ async function ensureWhisper() {
 async function startAudioCapture(streamId, tabId) {
   captureTabId = tabId ?? null;
   try {
+    // "tab" (no "user"): el streamId viene de chrome.tabCapture —
+    // "user" capturaría el MICRÓFONO
     mediaStream = await navigator.mediaDevices.getUserMedia({
       audio: {
-        mandatory: { chromeMediaSource: "user", chromeMediaSourceId: streamId },
+        mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: streamId },
       },
     });
   } catch (e) {

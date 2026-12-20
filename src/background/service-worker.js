@@ -337,9 +337,11 @@ async function createOffscreenDoc() {
   await withTimeout(
     chrome.offscreen.createDocument({
       url: "src/offscreen/offscreen.html",
-      reasons: ["BLOBS"],
+      // USER_MEDIA es OBLIGATORIO para getUserMedia en offscreen
+      // (captura de audio de la pestaña para whisper)
+      reasons: ["BLOBS", "USER_MEDIA"],
       justification:
-        "Motor de traducción local (transformers.js + WebGPU) para JP Overlay",
+        "Motor de traducción local (transformers.js) y captura de audio de la pestaña (whisper) para JP Overlay",
     }),
     15000
   );
@@ -710,7 +712,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
             if (!tab || !tab.id) throw new Error("sin pestaña activa");
             const streamId = await new Promise((res, rej) => {
-              chrome.tabCapture.getMediaStreamId({ consumerTabId: tab.id }, (sid) => {
+              // targetTabId: qué pestaña CAPTURAR (consumerTabId
+              // restringiría el stream a esa pestaña, pero el
+              // consumidor es el offscreen → stream inutilizable)
+              chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id }, (sid) => {
                 if (chrome.runtime.lastError) rej(new Error(chrome.runtime.lastError.message));
                 else res(sid);
               });
