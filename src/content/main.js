@@ -322,14 +322,13 @@
     }
   }
 
+  // pintar la ES directamente en el overlay (usado por el flujo de
+  // transcripción; se expone en JPO.ui.setEs AL FINAL, cuando JPO.ui
+  // ya existe — attacharlo aquí moría main.js entero)
   const setEs = (text, es) => {
     if (!esEl) return;
     esEl.className = "jpo-es" + (es ? "" : " jpo-es-empty");
     esEl.textContent = es || "";
-  };
-  JPO.ui.setEs = (text, es) => {
-    esOverride.set(text, es || "");
-    if (currentKey === text) setEs(es || "");
   };
 
   // ---------- frase siguiente (adelanto) ----------
@@ -538,6 +537,10 @@
     setNativeSubsHidden,
     prefetch,
     getContext: null,
+    setEs: (text, es) => {
+      esOverride.set(text, es || "");
+      if (currentKey === text) setEs(es || "");
+    },
   };
 
   // ---------- arranque ----------
