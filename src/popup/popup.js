@@ -211,6 +211,40 @@ $("test").addEventListener("click", async () => {
   }
 });
 
+// arranque manual del motor: cierra, crea y manda el job de arranque
+$("start-engine").addEventListener("click", async () => {
+  const out = $("diag-out");
+  out.hidden = false;
+  const put = (s) => { out.textContent = (out.textContent || "") + s + "\n"; };
+  put("⚡ arrancando motor…");
+  try {
+    const s = (await chrome.storage.local.get("jpo:settings"))["jpo:settings"] || {};
+    const failed = (await chrome.storage.local.get("jpo:nllbGpuFailed"))["jpo:nllbGpuFailed"];
+    const engine =
+      (s.localModel || "opus") === "nllb"
+        ? s.nllbGpu !== false && !failed
+          ? "nllb-gpu"
+          : "nllb"
+        : "opus";
+    put("· recreando el offscreen…");
+    const rec = await chrome.runtime.sendMessage({ type: "jpo:offscreen-recreate" });
+    put("· recreado: " + (rec && rec.ok ? "OK" : "✖ " + (rec && rec.error)));
+    put("· enviando job de arranque (engine=" + engine + ")…");
+    const r = await chrome.runtime.sendMessage({
+      type: "jpo-local-job",
+      id: "manual-" + Date.now(),
+      texts: ["おはようございます。"],
+      target: s.targetLang || "es",
+      engine,
+      urgent: true,
+    });
+    put(r && r.ok ? "🎉 MOTOR ARRANCADO → " + (r.texts && r.texts[0]) : "✖ " + (r && r.error));
+  } catch (e) {
+    put("✖ " + (e?.message || e));
+  }
+  refreshLocalStatus();
+});
+
 // diagnóstico eslabón a eslabón: ajustes → offscreen → puerto → motor
 $("diag").addEventListener("click", async () => {
   const out = $("diag-out");

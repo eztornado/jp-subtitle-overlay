@@ -494,6 +494,40 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
   });
 }
 
+// ---------- arranque automático del motor ----------
+// El SW arranca el motor él mismo al cargar la extensión: sin depender
+// de pestañas, relays ni primera frase. Idempotente con lastCreate.
+(async () => {
+  try {
+    const got = await chrome.storage.local.get(["jpo:settings", "jpo:lastCreate"]);
+    const s = got["jpo:settings"] || {};
+    const isLocal = (s.provider || "google").toLowerCase() === "local";
+    const recent = Date.now() - (got["jpo:lastCreate"] || 0) < 60000;
+    if (!isLocal || recent) return;
+    await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
+    swlog("boot: arrancando motor de arranque automático");
+    await ensureOffscreen();
+    // job de arranque: dispara requestEngine en el offscreen
+    const failed = await chrome.storage.local.get("jpo:nllbGpuFailed");
+    const engine =
+      (s.localModel || "opus") === "nllb"
+        ? s.nllbGpu !== false && !failed["jpo:nllbGpuFailed"]
+          ? "nllb-gpu"
+          : "nllb"
+        : "opus";
+    chrome.runtime
+      .sendMessage({
+        type: "jpo-local-job",
+        id: "boot-" + Date.now(),
+        texts: ["おはようございます。"],
+        target: s.targetLang || "es",
+        engine,
+        urgent: false,
+      })
+      .catch(() => {});
+  } catch (e) {}
+})();
+
 // ---------- mensajería ----------
 chrome.runtime.onConnect.addListener((port) => {
   // RELÉ: los content scripts NO pueden alcanzar el offscreen
