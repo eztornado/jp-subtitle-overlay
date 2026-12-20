@@ -613,6 +613,10 @@ async function markNllbGpuFailure(reason) {
   } catch (e) {}
 }
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // los jobs van al OFFSCREEN: este listener NO debe responderlos
+  // (responder 'mensaje desconocido' al instante mataba la respuesta
+  // real del motor, que tarda 60-150 s)
+  if (msg && msg.type === "jpo-local-job") return false;
   if (msg && msg.type) swlog("msg " + msg.type + (msg.text ? " " + String(msg.text).slice(0, 10) : ""));
   (async () => {
     try {
