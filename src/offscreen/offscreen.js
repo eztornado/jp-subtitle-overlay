@@ -433,5 +433,24 @@ async function init() {
   runJobs();
 }
 
+// heartbeat: mientras haya trabajo (motor cargando o jobs en cola),
+// emitimos un latido por el puerto jpo-status. Cada mensaje cuenta
+// como ACTIVIDAD para el SW de MV3 → no muere a los 30 s → los
+// canales de los jobs permanecen abiertos hasta que llega la
+// respuesta (la causa raíz del '…' eterno: respuestas llegando a
+// canales ya cerrados)
+setInterval(() => {
+  if (engineBusy() || jobs.length > 0) {
+    const p = ensureStatusPort();
+    if (p) {
+      try {
+        p.postMessage({ hb: true });
+      } catch (e) {
+        statusPort = null;
+      }
+    }
+  }
+}, 8000);
+
 // arranque perezoso: sin modelo residente hasta la primera traducción
 setStatus({ state: "idle", error: null });
