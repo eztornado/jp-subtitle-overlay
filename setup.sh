@@ -97,6 +97,11 @@ fetch_model "Xenova/opus-mt-en-es"
 # barra de progreso la primera vez.
 fetch_model "Xenova/nllb-200-distilled-600M"
 
+# whisper-small (242 MB): transcripción local para vídeos sin subtítulos
+# (sin esto, la primera pulsación de «🎙 Transcribir el audio» bajaría
+# 242 MB de HuggingFace en vez de usar el modelo local)
+fetch_model "Xenova/whisper-small"
+
 # Variantes fp16 para WebGPU (los q8/int8 cuelgan en algunos GPUs)
 download_fp16() {
   local repo="$1" name; name=$(basename "$repo")
