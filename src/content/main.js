@@ -165,6 +165,7 @@
     // re-parentar (devolvería el overlay fuera y desaparecería)
     const fsNow = document.fullscreenElement || document.webkitFullscreenElement;
     if (fsNow && overlay && overlay.isConnected) return;
+    if (!isTop && !hasPlayerHere()) return; // subframe sin vídeo: no montar
     const root = findPlayerRoot();
     if (!root) return;
 
@@ -553,7 +554,16 @@
     }
   }
 
+  // GUARDA DE SUBFRAMES: con all_frames los scripts se inyectan en
+  // TODOS los iframes de youtube (ads/servicio) — cada uno montaría
+  // overlay, kuromoji y el relay; solo activarse en frames con
+  // reproductor real (el top frame o un frame con <video>)
+  const isTop = window === window.top;
+  const hasPlayerHere = () =>
+    !!document.querySelector("video") || !!document.getElementById("movie_player");
+
   async function init() {
+    if (!isTop && !hasPlayerHere()) return; // subframe irrelevante
     await loadSettings();
     ensureOverlay();
     maybeWarmEngine();

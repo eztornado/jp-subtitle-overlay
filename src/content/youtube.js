@@ -11,6 +11,11 @@
   const JPO = (window.JPO = window.JPO || { providers: {} });
 
   JPO.providers.youtube = (ui) => {
+    // subframes sin reproductor: no arrancar (ads/servicio de youtube)
+    if (window !== window.top) {
+      const v = document.querySelector("video");
+      if (!v) return;
+    }
     let cues = []; // {start, end, text}
     let current = "";
     let mode = "api";
