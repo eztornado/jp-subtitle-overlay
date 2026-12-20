@@ -42,9 +42,13 @@
               (t.name.runs && t.name.runs[0] && t.name.runs[0].text))) ||
           "",
       }));
+      const isLive =
+        !!(pr.videoDetails && pr.videoDetails.isLive) ||
+        (pr.playabilityStatus && pr.playabilityStatus.status === "LIVE_STREAM_OFFLINE") ||
+        (pr.videoDetails && pr.videoDetails.duration === "0");
       window.dispatchEvent(
         new CustomEvent("jpo:caption-tracks", {
-          detail: { videoId, tracks: safe },
+          detail: { videoId, tracks: safe, isLive },
         })
       );
     }
