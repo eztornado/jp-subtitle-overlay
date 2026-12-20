@@ -642,7 +642,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             await withTimeout(chrome.offscreen.closeDocument(), 10000);
           } catch (e) {}
           try {
-            await ensureOffscreen();
+            await withTimeout(
+              chrome.offscreen.createDocument({
+                url: "src/offscreen/offscreen.html",
+                reasons: ["BLOBS"],
+                justification: "recreación del motor local (JP Overlay)",
+              }),
+              15000
+            );
             try {
               await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
             } catch (e) {}
