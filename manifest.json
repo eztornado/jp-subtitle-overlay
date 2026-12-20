@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "JP Overlay — Aprende japonés con Netflix y YouTube",
   "description": "Superpone los subtítulos en japonés tokenizados con colores (sustantivos, verbos, adjetivos, partículas…) y la traducción en español debajo. Compatible con YouTube y Netflix.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "permissions": [
     "storage",
     "scripting",
@@ -89,7 +89,7 @@
       ]
     }
   ],
-  "version_name": "fixes-20251219-puerto-directo",
+  "version_name": "fixes-20251220-capture",
   "optional_host_permissions": [
     "https://*/*",
     "http://*/*"

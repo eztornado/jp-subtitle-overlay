@@ -720,6 +720,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 else res(sid);
               });
             });
+            // ASEGURAR el offscreen antes de enviar: si no existe,
+            // el mensaje se pierde y la promesa cuelga
+            await ensureOffscreen();
             await chrome.runtime.sendMessage({
               type: "jpo-capture-start", streamId, tabId: tab.id,
             });
