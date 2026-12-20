@@ -158,6 +158,11 @@
   }
 
   function ensureOverlay() {
+    // EN PANTALLA COMPLETA: solo se renderiza el subárbol del elemento
+    // fullscreen — el fullscreenchange mueve el overlay dentro; aquí NO
+    // re-parentar (devolvería el overlay fuera y desaparecería)
+    const fsNow = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsNow && overlay && overlay.isConnected) return;
     const root = findPlayerRoot();
     if (!root) return;
 
@@ -551,11 +556,37 @@
 
     watchSettings();
 
-    // re-montar el overlay si el player se regenera (SPA / fullscreen)
+    // re-montar el overlay si el player se regenera (SPA)
     setInterval(() => {
       if (!settings.enabled) return;
       if (!overlay || !overlay.isConnected) ensureOverlay();
     }, 2000);
+
+    // PANTALLA COMPLETA (cualquier sitio: abema, crunchyroll…): mover
+    // el overlay DENTRO del elemento fullscreen (fuera de ese subárbol
+    // no se renderiza) y devolverlo a su sitio al salir
+    const onFsChange = () => {
+      if (!overlay) return;
+      const fs = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fs) {
+        if (overlay.parentElement !== fs) {
+          try {
+            fs.appendChild(overlay);
+            overlay.style.position = 'fixed';
+          } catch (e) {}
+        }
+      } else {
+        const root = findPlayerRoot();
+        if (root && overlay.parentElement !== root) {
+          try {
+            root.appendChild(overlay);
+            applySettings();
+          } catch (e) {}
+        }
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
 
     // refresco suave del adelanto (su traducción llega por la precarga)
     setInterval(() => {
