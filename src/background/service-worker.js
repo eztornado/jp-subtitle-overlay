@@ -375,39 +375,22 @@ function probeOffscreenAlive() {
 }
 
 async function ensureOffscreen() {
-  // MOTOR EN PESTAÑA: los offscreen documents NO tienen WebGPU
-  // (adapter NULL — limitación de Chromium); una pestaña de extensión
-  // SÍ. La pestaña motor vive en segundo plano y habla por los
-  // mismos canales (onMessage jpo-local-job, puerto jpo-status).
+  // MOTOR EN OFFSCREEN (invisible): VERIFICADO que WebGPU es NULL en
+  // TODOS los contextos de extensión (offscreen, pestañas de extensión,
+  // popup) — solo páginas web normales tienen adapter. El offscreen es
+  // equivalente en rendimiento WASM y no ocupa hueco en la barra.
+  let has = false;
   try {
-    const tabs = await withTimeout(
-      chrome.tabs.query({
-        url: `chrome-extension://${chrome.runtime.id}/src/motor/motor.html*`,
-      }),
-      5000
-    );
-    if (tabs && tabs.length) return; // ya existe
+    has = await withTimeout(chrome.offscreen.hasDocument(), 5000);
   } catch (e) {
-    JPOlog("tabs.query: " + (e?.message || e));
+    JPOlog("offscreen.hasDocument: " + (e?.message || e));
   }
+  if (has) return;
   if (!offscreenCreating) {
-    offscreenCreating = (async () => {
-      try {
-        const tab = await withTimeout(
-          chrome.tabs.create({
-            url: "src/motor/motor.html",
-            active: false,
-          }),
-          10000
-        );
-        JPOlog("motor: pestaña creada #" + (tab && tab.id));
-        await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
-      } catch (e) {
-        JPOlog("tabs.create motor: " + (e?.message || e));
-        throw e;
-      }
-    })()
-      .catch(() => {})
+    offscreenCreating = createOffscreenDoc()
+      .catch((e) => {
+        JPOlog("offscreen.createDocument: " + (e?.message || e));
+      })
       .finally(() => {
         offscreenCreating = null;
       });
@@ -656,15 +639,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             await chrome.storage.local.set({ "jpo:lastCreate": Date.now() });
           } catch (e) {}
           try {
-            const tabs = await chrome.tabs.query({
-              url: `chrome-extension://${chrome.runtime.id}/src/motor/motor.html*`,
-            });
-            for (const tb of tabs) {
-              try { await chrome.tabs.remove(tb.id); } catch (e) {}
-            }
+            await withTimeout(chrome.offscreen.closeDocument(), 10000);
           } catch (e) {}
           try {
-            await ensureOffscreen();
+            await createOffscreenDoc();
+            try { await chrome.storage.local.set({ "jpo:lastCreate": Date.now() }); } catch (e) {}
             sendResponse({ ok: true });
           } catch (e) {
             sendResponse({ ok: false, error: String(e?.message || e) });
