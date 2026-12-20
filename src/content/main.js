@@ -262,6 +262,9 @@
 
     if (!settings.showEs) {
       esEl.className = "jpo-es jpo-es-empty";
+    } else if (esOverride.get(entry.text)) {
+      esEl.className = "jpo-es";
+      esEl.textContent = esOverride.get(entry.text);
     } else if (entry.es) {
       esEl.className = "jpo-es";
       esEl.textContent = entry.es;
@@ -318,6 +321,16 @@
     }
   }
 
+  const setEs = (text, es) => {
+    if (!esEl) return;
+    esEl.className = "jpo-es" + (es ? "" : " jpo-es-empty");
+    esEl.textContent = es || "";
+  };
+  JPO.ui.setEs = (text, es) => {
+    esOverride.set(text, es || "");
+    if (currentKey === text) setEs(es || "");
+  };
+
   // ---------- frase siguiente (adelanto) ----------
   function setNext(text) {
     nextText = text || null;
@@ -373,6 +386,22 @@
     nextEl.appendChild(jp);
     nextEl.appendChild(es2);
   }
+
+  // ---------- transcripción (whisper local): frases jp+es del motor ----------
+  const esOverride = new Map(); // texto → traducción calculada por el motor
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg && msg.type === "jpo:caption") {
+      if (msg.jp) ui.renderCue(msg.jp);
+      if (msg.es != null) {
+        esOverride.set(msg.jp, msg.es);
+        if (currentKey === msg.jp) {
+          const e = cache.get(msg.jp);
+          if (e) { e.es = msg.es; e.pending = false; paint(e); }
+        }
+      }
+      sendResponse({ ok: true });
+    }
+  });
 
   // ---------- publicar el estado de la pestaña (diagnóstico) ----------
   let lastTabPublish = 0;

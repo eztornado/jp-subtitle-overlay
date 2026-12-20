@@ -281,6 +281,17 @@ async function runJobs() {
 // ---- jobs vía sendMessage (PATRÓN OFICIAL para offscreen: los
 // runtime.connect desde el SW NO disparan onConnect aquí) ----
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg && msg.type === "jpo-capture-start") {
+    startAudioCapture(msg.streamId, msg.tabId)
+      .then((ok) => sendResponse({ ok, }))
+      .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+    return true;
+  }
+  if (msg && msg.type === "jpo-capture-stop") {
+    stopAudioCapture();
+    sendResponse({ ok: true });
+    return;
+  }
   if (msg && msg.type === "jpo-local-job") {
     offlog("job " + String((msg.texts || [])[0]).slice(0, 12) + " engine=" + msg.engine);
     // arranque perezoso ('nllb-gpu' = NLLB intentando WebGPU;
@@ -451,6 +462,142 @@ setInterval(() => {
     }
   }
 }, 8000);
+
+
+
+// ---------- TRANSCRIPCIÓN DE AUDIO (whisper, 100% local) ----------
+// Captura el audio de la pestaña (tabCapture → streamId del SW),
+// lo trocea en ventanas de 12 s a 16 kHz, transcribe con whisper
+// small y traduce con el motor residente (NLLB/opus). La frase
+// (jp + es) viaja al content vía SW → tabs.sendMessage.
+let whisperPipe = null;
+let audioCtx = null;
+let mediaStream = null;
+let processorNode = null;
+let captureTabId = null;
+let audioBuffer = [];
+let audioSamples = 0;
+let whisperProcessing = false;
+let lastJpCaption = "";
+
+async function ensureWhisper() {
+  if (whisperPipe) return whisperPipe;
+  if (!pipeline) {
+    const mod = await import("../../vendor/transformers/transformers.min.js");
+    pipeline = mod.pipeline;
+    env = mod.env;
+    env.allowLocalModels = true;
+    env.allowRemoteModels = true;
+    env.localModelPath = chrome.runtime.getURL("vendor/hf/");
+    env.backends.onnx.wasm.wasmPaths = chrome.runtime.getURL("vendor/transformers/");
+    env.backends.onnx.wasm.numThreads = 1; // determinista (sin SAB en offscreen)
+  }
+  setStatus({ state: "whisper-loading" });
+  offlog("whisper: cargando modelo…");
+  whisperPipe = await pipeline("automatic-speech-recognition", "Xenova/whisper-small", {
+    dtype: "q8",
+    device: "wasm",
+    progress_callback: (p) => {
+      if (p && p.status === "progress" && p.total) {
+        setStatus({
+          state: "whisper-loading",
+          file: p.file || "",
+          pct: Math.round((p.loaded / p.total) * 100),
+        });
+      }
+    },
+  });
+  setStatus({ state: "ready", pct: 100 });
+  offlog("whisper: listo");
+  return whisperPipe;
+}
+
+async function startAudioCapture(streamId, tabId) {
+  captureTabId = tabId ?? null;
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        mandatory: { chromeMediaSource: "user", chromeMediaSourceId: streamId },
+      },
+    });
+  } catch (e) {
+    offlog("capture ERR: " + e.message);
+    setStatus({ state: "error", error: "captura: " + e.message });
+    return false;
+  }
+  audioCtx = new AudioContext({ sampleRate: 16000 });
+  const source = audioCtx.createMediaStreamSource(mediaStream);
+  processorNode = audioCtx.createScriptProcessor(8192, 1, 1);
+  processorNode.onaudioprocess = (ev2) => {
+    const input = ev2.inputBuffer.getChannelData(0);
+    audioBuffer.push(new Float32Array(input));
+    audioSamples += input.length;
+    const NEED = 16000 * 12; // ventanas de 12 s
+    if (audioSamples >= NEED && !whisperProcessing) {
+      const data = new Float32Array(audioSamples);
+      let off = 0;
+      for (const c of audioBuffer) { data.set(c, off); off += c.length; }
+      audioBuffer = [];
+      audioSamples = 0;
+      transcribeChunk(data).catch((e) => offlog("whisper chunk ERR: " + e.message));
+    }
+  };
+  const mute = audioCtx.createGain();
+  mute.gain.value = 0;
+  processorNode.connect(mute);
+  mute.connect(audioCtx.destination);
+  offlog("captura de audio activa (pestaña)");
+  return true;
+}
+
+function stopAudioCapture() {
+  try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+  try { processorNode && processorNode.disconnect(); } catch (e) {}
+  try { audioCtx && audioCtx.close(); } catch (e) {}
+  mediaStream = null;
+  processorNode = null;
+  audioCtx = null;
+  audioBuffer = [];
+  audioSamples = 0;
+  offlog("captura de audio detenida");
+}
+
+const HALLU = /^(ご視聴|チャンネル登録|提供は|字幕by|いい_subs)/i;
+
+async function transcribeChunk(data) {
+  whisperProcessing = true;
+  try {
+    const pipe = await ensureWhisper();
+    setStatus({ state: "whisper-transcribing" });
+    const out = await pipe(data, {
+      language: "japanese",
+      task: "transcribe",
+      chunk_length_s: 30,
+      max_new_tokens: 128,
+    });
+    const pickT = (o) => (Array.isArray(o) ? o[0] : o);
+    const jp = String(pickT(out)?.text || "").replace(/\s+/g, " ").trim();
+    if (!jp || jp.length < 2 || HALLU.test(jp) || jp === lastJpCaption) return;
+    lastJpCaption = jp;
+    offlog("whisper → " + jp.slice(0, 40));
+    // traducir con el motor residente (nllb/opus ya cargado)
+    let es = "";
+    try {
+      const P = { kind: loadedKind || engineKind, main: mainPipe, ja2en, en2es };
+      if (engineReadyFor(P, "es")) {
+        const texts = await translateTexts(P, [jp], "es", null);
+        es = texts[0] || "";
+      }
+    } catch (e) {
+      offlog("trad ERR: " + e.message);
+    }
+    try {
+      chrome.runtime.sendMessage({ type: "jpo:caption", tabId: captureTabId, jp, es });
+    } catch (e) {}
+  } finally {
+    whisperProcessing = false;
+  }
+}
 
 // arranque perezoso: sin modelo residente hasta la primera traducción
 setStatus({ state: "idle", error: null });

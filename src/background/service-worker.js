@@ -703,6 +703,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
           break;
         }
+        case "jpo:start-capture": {
+          // capturar el audio de la pestaña activa (el vídeo) y derivar
+          // el stream al offscreen (patrón documentado tabCapture→offscreen)
+          try {
+            const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+            if (!tab || !tab.id) throw new Error("sin pestaña activa");
+            const streamId = await new Promise((res, rej) => {
+              chrome.tabCapture.getMediaStreamId({ consumerTabId: tab.id }, (sid) => {
+                if (chrome.runtime.lastError) rej(new Error(chrome.runtime.lastError.message));
+                else res(sid);
+              });
+            });
+            await chrome.runtime.sendMessage({
+              type: "jpo-capture-start", streamId, tabId: tab.id,
+            });
+            swlog("captura de audio iniciada (tab " + tab.id + ")");
+            sendResponse({ ok: true, tabId: tab.id });
+          } catch (e) {
+            swlog("start-capture ✖ " + String(e?.message || e).slice(0, 100));
+            sendResponse({ ok: false, error: String(e?.message || e) });
+          }
+          break;
+        }
+        case "jpo:caption": {
+          // relé offscreen → pestaña del vídeo
+          if (msg.tabId != null) {
+            chrome.tabs.sendMessage(msg.tabId, { type: "jpo:caption", jp: msg.jp, es: msg.es }).catch(() => {});
+          }
+          sendResponse({ ok: true });
+          break;
+        }
         case "jpo:ensure-offscreen": {
           // garantiza el offscreen ESPERANDO la creación (dedupe de
           // llamadas concurrentes) antes de responder: el content

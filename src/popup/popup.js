@@ -7,6 +7,7 @@ const DEFAULTS = {
   localModel: "opus",
   nllbGpu: true,
   localFallback: true,
+  transcribeAudio: false,
   deeplKey: "",
   libreUrl: "http://localhost:5000",
   libreKey: "",
@@ -38,6 +39,7 @@ async function load() {
   $("localModel").value = settings.localModel || "opus";
   $("nllbGpu").checked = settings.nllbGpu !== false;
   $("localFallback").checked = settings.localFallback !== false;
+  $("transcribeAudio").checked = !!settings.transcribeAudio;
   $("deeplKey").value = settings.deeplKey;
   $("libreUrl").value = settings.libreUrl;
   $("libreKey").value = settings.libreKey;
@@ -94,6 +96,11 @@ function renderLocalStatus(st) {
       "✔ listo (ja→en) · " +
       (st.device === "webgpu" ? "WebGPU" : "CPU/WASM") +
       (st.error ? " · es: " + st.error : "");
+  } else if (st.state === "whisper-loading" || st.state === "whisper-transcribing") {
+    el.textContent =
+      "🎙 whisper: " + st.state.replace("whisper-", "") +
+      (st.pct ? " " + st.pct + "%" : "") +
+      (st.file ? " · " + String(st.file).split("/").pop() : "");
   } else if (st.state === "loading" || st.state === "loading-import") {
     el.textContent =
       "⏳ cargando" +
@@ -122,6 +129,7 @@ async function save() {
     localModel: $("localModel").value || "opus",
     nllbGpu: $("nllbGpu").checked,
     localFallback: $("localFallback").checked,
+    transcribeAudio: $("transcribeAudio").checked,
     deeplKey: $("deeplKey").value.trim(),
     libreUrl: $("libreUrl").value.trim(),
     libreKey: $("libreKey").value.trim(),
@@ -155,7 +163,7 @@ function debouncedSave() {
 }
 
 for (const id of [
-  "enabled", "provider", "targetLang", "localModel", "nllbGpu", "localFallback", "deeplKey", "libreUrl", "libreKey",
+  "enabled", "provider", "targetLang", "localModel", "nllbGpu", "localFallback", "transcribeAudio", "deeplKey", "libreUrl", "libreKey",
   "fontSize", "bgOpacity", "youtubeBottom", "netflixBottom", "syncOffsetMs", "holdSeconds",
   "historyLines", "showNext",
   "colors", "furigana", "dictEs", "showEs", "hideNativeSubs",
@@ -169,6 +177,19 @@ for (const id of [
     if (id === "nllbGpu") {
       await chrome.storage.local.remove("jpo:nllbGpuFailed");
     }
+  if (id === "transcribeAudio") {
+    const on = $("transcribeAudio").checked;
+    if (on) {
+      const r = await chrome.runtime.sendMessage({ type: "jpo:start-capture" });
+      if (!(r && r.ok)) {
+        $("transcribeAudio").checked = false;
+        await save();
+        alert("No se pudo capturar el audio: " + (r && r.error));
+      }
+    } else {
+      await chrome.runtime.sendMessage({ type: "jpo-capture-stop" }).catch(() => {});
+    }
+  }
   });
   if (
     el instanceof HTMLInputElement &&

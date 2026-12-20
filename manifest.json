@@ -6,6 +6,7 @@
   "permissions": [
     "storage",
     "scripting",
+    "tabCapture",
     "webRequest",
     "offscreen"
   ],
