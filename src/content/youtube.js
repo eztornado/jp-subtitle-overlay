@@ -10,8 +10,6 @@
 (() => {
   const JPO = (window.JPO = window.JPO || { providers: {} });
 
-  const HOLD_MS = 1200; // retener la última frase en los huecos
-
   JPO.providers.youtube = (ui) => {
     let cues = []; // {start, end, text}
     let current = "";
@@ -47,7 +45,15 @@
     // hueco entre frases: retener un momento antes de limpiar. Si la
     // frase aún espera su traducción, alargar la retención (máx 2
     // extensiones) para dar tiempo a leerla cuando llegue.
+    // hueco entre frases: retener la frase el tiempo configurado
+    // (holdSeconds, por defecto 5 s) para dar tiempo a leerla. Si el
+    // diálogo sigue, la frase nueva llega y el hold se cancela solo.
+    // Si aún espera su traducción, extender (máx 2 extensiones de 90 s).
     function scheduleHoldClear() {
+      const holdMs = Math.max(
+        800,
+        ((JPO.settings || {}).holdSeconds ?? 5) * 1000
+      );
       const need = !!(ui.holdNeeded && ui.holdNeeded());
       holdTimer = setTimeout(() => {
         holdTimer = 0;
@@ -59,7 +65,7 @@
         holdExtends = 0;
         current = "";
         ui.clearCue();
-      }, need ? 1600 : HOLD_MS);
+      }, need ? Math.max(holdMs, 1600) : holdMs);
     }
 
     function parseEvents(data) {

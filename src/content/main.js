@@ -45,6 +45,7 @@
     dictEs: true, // tooltips con el diccionario ja→es (JMdict)
     hideNativeSubs: true, // ocultar los subs del reproductor cuando hay cues propias
     syncOffsetMs: 0, // ajuste manual de sincronía con el audio (±ms)
+    holdSeconds: 5, // retención de la frase en pantalla en los huecos (s)
     historyLines: 1, // frases anteriores visibles (contexto estilo Migaku)
     showNext: true, // mostrar la frase siguiente (adelanto)
     targetLang: "es", // idioma de traducción de las frases: 'es' | 'en'

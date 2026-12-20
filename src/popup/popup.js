@@ -20,6 +20,7 @@ const DEFAULTS = {
   youtubeBottom: 60,
   netflixBottom: 16,
   syncOffsetMs: 0,
+  holdSeconds: 5,
   historyLines: 1,
   showNext: true,
 };
@@ -47,6 +48,7 @@ async function load() {
   $("youtubeBottom").value = settings.youtubeBottom;
   $("netflixBottom").value = settings.netflixBottom;
   $("syncOffsetMs").value = settings.syncOffsetMs;
+  $("holdSeconds").value = settings.holdSeconds ?? 5;
   $("historyLines").value = String(settings.historyLines | 0);
   $("showNext").checked = !!settings.showNext;
   const off = settings.syncOffsetMs;
@@ -128,6 +130,7 @@ async function save() {
     youtubeBottom: Number($("youtubeBottom").value) || 60,
     netflixBottom: Number($("netflixBottom").value) || 16,
     syncOffsetMs: Number($("syncOffsetMs").value) || 0,
+    holdSeconds: Number($("holdSeconds").value),
     historyLines: Number($("historyLines").value) || 0,
     showNext: $("showNext").checked,
     colors: $("colors").checked,
@@ -153,7 +156,7 @@ function debouncedSave() {
 
 for (const id of [
   "enabled", "provider", "targetLang", "localModel", "nllbGpu", "localFallback", "deeplKey", "libreUrl", "libreKey",
-  "fontSize", "bgOpacity", "youtubeBottom", "netflixBottom", "syncOffsetMs",
+  "fontSize", "bgOpacity", "youtubeBottom", "netflixBottom", "syncOffsetMs", "holdSeconds",
   "historyLines", "showNext",
   "colors", "furigana", "dictEs", "showEs", "hideNativeSubs",
 ]) {

@@ -17,8 +17,7 @@
   const JPO = (window.JPO = window.JPO || { providers: {} });
 
   const CONTAINER_SEL = ".player-timedtext-text-container";
-  const HOLD_MS = 1200; // retener la última frase en los huecos
-
+  
   // "00:00:06.360" (o fracción tras ':' para algunos TTML) → segundos
   function toSec(ts) {
     const m = String(ts || "").match(/(\d+):(\d+):(\d+)(?:[.:](\d+))?/);
@@ -75,6 +74,10 @@
     // hueco entre frases: retener antes de limpiar; si la frase aún
     // espera su traducción, alargar la retención (máx 2 extensiones)
     function scheduleHoldClear() {
+      const holdMs = Math.max(
+        800,
+        ((JPO.settings || {}).holdSeconds ?? 5) * 1000
+      );
       const need = !!(ui.holdNeeded && ui.holdNeeded());
       holdTimer = setTimeout(() => {
         holdTimer = 0;
@@ -86,7 +89,7 @@
         holdExtends = 0;
         current = "";
         ui.clearCue();
-      }, need ? 1600 : HOLD_MS);
+      }, need ? Math.max(holdMs, 1600) : holdMs);
     }
 
     // offset total aplicado a currentTime para buscar la cue
