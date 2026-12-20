@@ -65,6 +65,7 @@
   let seq = 0;
   const cache = new Map(); // texto → {tokens, es, pending}
   const historyList = []; // frases anteriores visibles (contexto)
+  const esOverride = new Map(); // texto → traducción del motor de transcripción
 
   // ---------- ajustes ----------
   async function loadSettings() {
@@ -388,7 +389,7 @@
   }
 
   // ---------- transcripción (whisper local): frases jp+es del motor ----------
-  const esOverride = new Map(); // texto → traducción calculada por el motor
+  // (esOverride declarado arriba, junto a las demás variables de estado)
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg && msg.type === "jpo:caption") {
       if (msg.jp) ui.renderCue(msg.jp);
