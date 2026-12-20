@@ -118,6 +118,24 @@
       <label class="check"><input type="checkbox" id="showNext" /> Mostrar la frase siguiente (adelanto, gris)</label>
     </section>
 
+    <section>
+      <h2>Sitios compatibles</h2>
+      <div class="muted" style="margin-bottom:6px">YouTube · Netflix · Crunchyroll · Abema TV + los que añadas:</div>
+      <label class="row">
+        <span>Dominio</span>
+        <input type="text" id="siteDomain" placeholder="ej: m-fun.jp" />
+      </label>
+      <label class="row">
+        <span>Selector CSS</span>
+        <input type="text" id="siteSelector" placeholder="opcional: .subtitles" />
+      </label>
+      <div class="row">
+        <button id="siteAdd" class="btn">Añadir sitio</button>
+        <span id="site-msg" class="muted"></span>
+      </div>
+      <div id="siteList" style="margin-top:6px"></div>
+    </section>
+
     <section class="danger">
       <h2>Mantenimiento</h2>
       <div class="row">

@@ -20,7 +20,12 @@
     "https://*.hf.co/*",
     "https://*.huggingface.co/*",
     "http://localhost/*",
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "https://www.crunchyroll.com/*",
+    "https://beta.crunchyroll.com/*",
+    "https://crunchyroll.com/*",
+    "https://abema.tv/*",
+    "https://*.abema.tv/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
@@ -47,7 +52,12 @@
     {
       "matches": [
         "*://www.youtube.com/*",
-        "https://www.netflix.com/*"
+        "https://www.netflix.com/*",
+        "https://www.crunchyroll.com/*",
+        "https://beta.crunchyroll.com/*",
+        "https://crunchyroll.com/*",
+        "https://abema.tv/*",
+        "https://*.abema.tv/*"
       ],
       "js": [
         "src/content/tokenizer.js",
@@ -55,6 +65,7 @@
         "src/content/dict.js",
         "src/content/youtube.js",
         "src/content/netflix.js",
+        "src/content/generic.js",
         "src/content/main.js"
       ],
       "css": [
@@ -77,5 +88,9 @@
       ]
     }
   ],
-  "version_name": "fixes-20251219-puerto-directo"
+  "version_name": "fixes-20251219-puerto-directo",
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ]
 }

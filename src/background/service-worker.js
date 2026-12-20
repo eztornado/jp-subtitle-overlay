@@ -528,6 +528,59 @@ function localTranslate(texts, urgent, target, ctx, timeoutMs, engine) {
   } catch (e) {}
 })();
 
+// ---------- sitios personalizados (registro dinámico) ----------
+const DYN_ID = "jpo-custom-sites";
+const DYN_JS = [
+  "src/content/tokenizer.js",
+  "src/content/translator.js",
+  "src/content/dict.js",
+  "src/content/generic.js",
+  "src/content/main.js",
+];
+const DYN_CSS = ["src/content/overlay.css"];
+
+async function syncDynamicSites() {
+  try {
+    const got = await chrome.storage.local.get("jpo:settings");
+    const s = got["jpo:settings"] || {};
+    const sites = s.customSites || [];
+    const matches = [];
+    for (const site of sites) {
+      const d = String(site.domain || "")
+        .replace(/^https?:\/\//, "")
+        .replace(/\/.*$/, "")
+        .replace(/^www\./, "");
+      if (!d) continue;
+      matches.push(`http://${d}/*`, `https://${d}/*`, `http://*.${d}/*`, `https://*.${d}/*`);
+    }
+    const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [DYN_ID] });
+    if (!matches.length) {
+      if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: [DYN_ID] });
+      return;
+    }
+    const props = {
+      id: DYN_ID,
+      matches,
+      js: DYN_JS,
+      css: DYN_CSS,
+      persistAcrossSessions: true,
+      runAt: "document_idle",
+      world: "ISOLATED",
+    };
+    if (existing.length) await chrome.scripting.updateContentScripts([props]);
+    else await chrome.scripting.registerContentScripts([props]);
+    swlog("sitios dinámicos: " + matches.length + " patrones");
+  } catch (e) {
+    swlog("syncDynamicSites ✖ " + String(e?.message || e).slice(0, 100));
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => syncDynamicSites());
+chrome.runtime.onStartup.addListener(() => syncDynamicSites());
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes["jpo:settings"]) syncDynamicSites();
+});
+
 // ---------- mensajería ----------
 chrome.runtime.onConnect.addListener((port) => {
   // RELÉ: los content scripts NO pueden alcanzar el offscreen

@@ -190,6 +190,8 @@
 
     if (overlay.parentElement !== root) {
       try {
+        if (root === document.body) overlay.style.position = 'fixed';
+        else overlay.style.position = '';
         root.appendChild(overlay);
       } catch (e) {
         return;
@@ -540,7 +542,12 @@
     }
 
     if (isYouTube && JPO.providers.youtube) JPO.providers.youtube(JPO.ui);
-    if (isNetflix && JPO.providers.netflix) JPO.providers.netflix(JPO.ui);
+    else if (isNetflix && JPO.providers.netflix) JPO.providers.netflix(JPO.ui);
+    else if (JPO.providers.generic) {
+      // cualquier otro sitio soportado (crunchyroll, abema, dominios
+      // personalizados): proveedor genérico textTracks + DOM
+      JPO.providers.generic(JPO.ui);
+    }
 
     watchSettings();
 

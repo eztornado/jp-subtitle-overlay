@@ -263,6 +263,53 @@ $("start-engine").addEventListener("click", async () => {
   refreshLocalStatus();
 });
 
+// ---------- sitios personalizados ----------
+async function loadSites() {
+  const got = await chrome.storage.local.get("jpo:settings");
+  const sites = (got["jpo:settings"] || {}).customSites || [];
+  const list = $("siteList");
+  list.textContent = "";
+  for (const s of sites) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const span = document.createElement("span");
+    span.textContent = s.domain + (s.selector ? " · " + s.selector : "");
+    span.style.flex = "1";
+    const btn = document.createElement("button");
+    btn.textContent = "✕";
+    btn.className = "btn btn-ghost";
+    btn.addEventListener("click", async () => {
+      const o = (await chrome.storage.local.get("jpo:settings"))["jpo:settings"] || {};
+      o.customSites = (o.customSites || []).filter((x) => x.domain !== s.domain);
+      await chrome.storage.local.set({ "jpo:settings": o });
+      loadSites();
+    });
+    row.appendChild(span);
+    row.appendChild(btn);
+    list.appendChild(row);
+  }
+}
+
+$("siteAdd").addEventListener("click", async () => {
+  const msg = $("site-msg");
+  const domain = $("siteDomain").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
+  const selector = $("siteSelector").value.trim();
+  if (!domain || !domain.includes(".")) { msg.textContent = "dominio no válido"; return; }
+  const origins = [`http://${domain}/*`, `https://${domain}/*`, `http://*.${domain}/*`, `https://*.${domain}/*`];
+  const granted = await chrome.permissions.request({ origins });
+  if (!granted) { msg.textContent = "permiso denegado"; return; }
+  const o = (await chrome.storage.local.get("jpo:settings"))["jpo:settings"] || {};
+  o.customSites = (o.customSites || []).filter((x) => x.domain !== domain);
+  o.customSites.push({ domain, selector });
+  await chrome.storage.local.set({ "jpo:settings": o });
+  $("siteDomain").value = "";
+  $("siteSelector").value = "";
+  msg.textContent = "✔ añadido (recarga la pestaña del sitio)";
+  loadSites();
+});
+
+loadSites();
+
 // diagnóstico eslabón a eslabón: ajustes → offscreen → puerto → motor
 $("diag").addEventListener("click", async () => {
   const out = $("diag-out");
